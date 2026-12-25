@@ -14,7 +14,8 @@ REFERENCES = FIXTURES / "network_references.json"
 
 
 def checksum(converter, name: str) -> str:
-    return hashlib.sha256(converter.network(read(f"lib/{name}")).encode("utf-8")).hexdigest()
+    svg = converter.network(read(f"lib/{name}")).replace(' data-theme="fixed"', "")  # invisible marker for --theme
+    return hashlib.sha256(svg.encode("utf-8")).hexdigest()
 
 
 class RegressionChecks:

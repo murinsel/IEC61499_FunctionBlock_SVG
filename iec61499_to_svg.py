@@ -1101,7 +1101,7 @@ class SVGRenderer:
             icon_content = f'''
     <text x="{icon_x + (icon_w - self._icon_letter_width(icon_letter, 12)) / 2:.2f}" y="{center_y + 5}"
           font-family="{self.FONT_FAMILY}" font-size="12" font-weight="bold"
-          fill="#000000">{icon_letter}</text>'''
+          fill="#000000" data-theme="fixed">{icon_letter}</text>'''
 
         return f'''
     <!-- Name Section -->
@@ -1611,7 +1611,8 @@ def convert_fbt_to_svg(input_path: str, output_path: Optional[str] = None,
                        show_shadow: bool = True, font: Optional[str] = None,
                        font_italic: Optional[str] = None,
                        font_size: Optional[int] = None,
-                       adapter_view: str = "plug", embed_font: bool = False) -> str:
+                       adapter_view: str = "plug", embed_font: bool = False,
+                       theme: str = "light") -> str:
     parser = IEC61499Parser()
     renderer = SVGRenderer(show_comments=show_comments, show_types=show_types,
                            show_shadow=show_shadow, font=font,
@@ -1623,6 +1624,9 @@ def convert_fbt_to_svg(input_path: str, output_path: Optional[str] = None,
     svg = renderer.render(fb)
     if embed_font:
         svg = embed_fonts(svg)
+    if theme != "light":
+        from iec61499_theme import apply_theme
+        svg = apply_theme(svg, theme)
 
     if output_path:
         with open(output_path, 'w', encoding='utf-8') as f:
@@ -1637,7 +1641,8 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
                   show_shadow: bool = True, font: Optional[str] = None,
                   font_italic: Optional[str] = None,
                   font_size: Optional[int] = None,
-                  adapter_view: str = "plug", embed_font: bool = False) -> int:
+                  adapter_view: str = "plug", embed_font: bool = False,
+                  theme: str = "light") -> int:
     input_path = Path(input_dir)
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
@@ -1665,7 +1670,7 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
                              show_comments=show_comments, show_types=show_types,
                              show_shadow=show_shadow, font=font,
                              font_italic=font_italic, font_size=font_size,
-                             adapter_view=adapter_view, embed_font=embed_font)
+                             adapter_view=adapter_view, embed_font=embed_font, theme=theme)
             count += 1
         except Exception as e:
             print(f"Error converting {fbt_file}: {e}", file=sys.stderr)
@@ -1698,6 +1703,8 @@ def main():
                              "that is given.")
     parser.add_argument("--font-size", type=int, metavar="PX",
                         help="Font size in pixels (default: 14)")
+    parser.add_argument("--theme", choices=["light", "dark", "auto"], default="light",
+                        help="light (default), dark, or auto: one SVG that follows the viewer's setting")
     parser.add_argument("--embed-font", action="store_true",
                         help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
                              "so that it looks right without installed fonts")
@@ -1719,7 +1726,7 @@ def main():
 
     font_opts = dict(font=args.font, font_italic=args.font_italic,
                      font_size=args.font_size, adapter_view=args.adapter_view,
-                     embed_font=args.embed_font)
+                     embed_font=args.embed_font, theme=args.theme)
 
     if args.batch or input_path.is_dir():
         output_dir = args.output or str(input_path) + "_svg"

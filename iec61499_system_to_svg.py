@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from iec61499_theme import THEMES, apply_theme
 from iec61499_network_to_svg import (
     __version__,
     BlockSizeSettings, Connection, FBInstance, NetworkLayoutEngine, NetworkModel,
@@ -370,11 +371,13 @@ class SystemConfigRenderer:
         self.shadow = ' filter="url(#dropShadow)"' if show_shadow else ""
 
     def _text(self, x: float, y: float, text: str, anchor: str = "start",
-              italic: bool = False, bold: bool = False) -> str:
+              italic: bool = False, bold: bool = False, fixed: bool = False) -> str:
+        """Fixed text keeps its color in the dark theme because it stands on a color from the file."""
         family = self.renderer.FONT_FAMILY_ITALIC if italic else self.renderer.FONT_FAMILY
         weight = ' font-weight="bold"' if bold else ""
+        keep = ' data-theme="fixed"' if fixed else ""
         return (f'<text x="{x:.1f}" y="{y + self.renderer.FONT_SIZE * 0.35:.1f}" font-family="{family}"'
-                f' font-size="{self.renderer.FONT_SIZE}"{weight} fill="#000000" text-anchor="{anchor}">'
+                f' font-size="{self.renderer.FONT_SIZE}"{weight} fill="#000000" text-anchor="{anchor}"{keep}>'
                 f'{_xml_escape(text)}</text>')
 
     def _width(self, text: str, italic: bool = False) -> float:
@@ -394,9 +397,9 @@ class SystemConfigRenderer:
         """Render 'name : type' starting at x."""
         name_w, colon_w = self._width(name), self._width(":")
         return "".join([
-            self._text(x, y, name, bold=bold),
-            self._text(x + name_w + 5, y, ":"),
-            self._text(x + name_w + 10 + colon_w, y, type_name, italic=True)])
+            self._text(x, y, name, bold=bold, fixed=True),
+            self._text(x + name_w + 5, y, ":", fixed=True),
+            self._text(x + name_w + 10 + colon_w, y, type_name, italic=True, fixed=True)])
 
     def _name_and_type_width(self, name: str, type_name: str) -> float:
         return self._width(name) + 10 + self._width(":") + self._width(type_name, italic=True)
@@ -406,7 +409,7 @@ class SystemConfigRenderer:
         type_name = _short(segment.type_name)
         text_x = x + (w - self._name_and_type_width(segment.name, type_name)) / 2
         return (f'    <g id="segment_{_xml_escape(segment.name)}"><rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}"'
-                f' height="{h:.1f}" rx="6" fill="{segment.color}"{self.shadow}/>'
+                f' height="{h:.1f}" rx="6" fill="{segment.color}" data-theme="fixed"{self.shadow}/>'
                 f'{self._name_and_type(text_x, y + h / 2, segment.name, type_name, True)}</g>')
 
     def _device_size(self, device: Device, ports: List[Port]) -> Tuple[float, float]:
@@ -426,12 +429,12 @@ class SystemConfigRenderer:
     def _render_device(self, device: Device, ports: List[Port], box: Box) -> str:
         lh = self.LINE_HEIGHT
         x, y, w, h = box
-        line = f'stroke="{darker_color(device.color)}" stroke-width="1"/>'
+        line = f'stroke="{darker_color(device.color)}" stroke-width="1" data-theme="fixed"/>'
         parts = [f'    <g id="device_{_xml_escape(device.name)}">',
                  self._text(x + w / 2, y - lh / 2, device.name, "middle", bold=True),
                  f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="3"'
-                 f' fill="{device.color}"{self.shadow}/>',
-                 self._text(x + w / 2, y + lh / 2, _short(device.type_name), "middle", italic=True)]
+                 f' fill="{device.color}" data-theme="fixed"{self.shadow}/>',
+                 self._text(x + w / 2, y + lh / 2, _short(device.type_name), "middle", italic=True, fixed=True)]
         cur = y + lh + 10
         parts.append(f'<line x1="{x:.1f}" y1="{cur + 0.5:.1f}" x2="{x + w:.1f}" y2="{cur + 0.5:.1f}" {line}')
         cur += 1
@@ -439,8 +442,8 @@ class SystemConfigRenderer:
             mid = cur + lh / 2
             color = self.renderer._get_port_color(port.port_type)
             parts.append(f'<polygon points="{x:.1f},{mid - 5:.1f} {x + 5:.1f},{mid:.1f} {x:.1f},{mid + 5:.1f}"'
-                         f' fill="{color}"/>')
-            parts.append(self._text(x + 6, mid, port.name))
+                         f' fill="{color}" data-theme="fixed"/>')
+            parts.append(self._text(x + 6, mid, port.name, fixed=True))
             value = self._param_text(device, port)
             if value:
                 parts.append(self._text(x - 3, mid, value, "end"))
@@ -477,7 +480,7 @@ class SystemConfigRenderer:
             ys.extend(p[1] for p in points)
             pts = " ".join(f"{px:.1f},{py:.1f}" for px, py in points)
             links.append(f'    <polyline class="link" points="{pts}" fill="none"'
-                         f' stroke="{colors[segment_name]}" stroke-width="3"/>')
+                         f' stroke="{colors[segment_name]}" stroke-width="3" data-theme="fixed"/>')
         segments = [self._render_segment(s, segment_boxes[s.name]) for s in system.segments]
         for x, y, w, h in list(segment_boxes.values()) + list(device_boxes.values()):
             xs.extend([x, x + w])
@@ -554,6 +557,7 @@ def convert_file(path: Path, args, settings: BlockSizeSettings, type_libs: List[
     views = convert_system_to_svgs(text, libs, args.view, args.name, settings, not args.no_shadow, args.grid)
     if args.embed_font:
         views = [SystemView(v.view, v.name, embed_fonts(v.svg)) for v in views]
+    views = [SystemView(v.view, v.name, apply_theme(v.svg, args.theme)) for v in views]
     single_file = args.output and args.output.lower().endswith(".svg")
     if (args.stdout or single_file) and len(views) != 1:
         raise ValueError(f"{len(views)} views selected; use --view/--name to select exactly one")
@@ -587,6 +591,8 @@ def main() -> int:
     parser.add_argument("--font", metavar="SPEC", help="CSS font-family stack or font file for regular text")
     parser.add_argument("--font-italic", metavar="SPEC", help="Same for italic text (default: --font if given)")
     parser.add_argument("--font-size", type=int, metavar="PX", help="Font size in pixels (default: 12)")
+    parser.add_argument("--theme", choices=THEMES, default="light",
+                        help="light (default), dark, or auto: one SVG that follows the viewer's setting")
     parser.add_argument("--embed-font", action="store_true",
                         help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
                              "so that it looks right without installed fonts")

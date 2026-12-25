@@ -213,9 +213,9 @@ class EccRenderer {
         return `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" fill="${fill}"${extra}/>`;
     }
 
-    _text(x, y, text, fill, anchor = "start", size = this.fontSize) {
+    _text(x, y, text, fill, anchor = "start", size = this.fontSize, extra = "") {
         return `<text x="${n(x)}" y="${n(y + size * 0.35)}" font-family="${this.base.FONT_FAMILY}"`
-            + ` font-size="${n(size)}" fill="${fill}" text-anchor="${anchor}">${net._xmlEscape(text)}</text>`;
+            + ` font-size="${n(size)}" fill="${fill}" text-anchor="${anchor}"${extra}>${net._xmlEscape(text)}</text>`;
     }
 
     // ----- States -----
@@ -305,7 +305,8 @@ class EccRenderer {
         const r = this.NUMBER_RADIUS;
         this.boxes.push([p[0] - r, p[1] - r, 2 * r, 2 * r]);
         return `    <circle class="number" cx="${n(p[0])}" cy="${n(p[1])}" r="${r}" fill="${this.TRANSITION_COLOR}"/>`
-            + this._text(p[0], p[1], String(number), this.ALGORITHM_TEXT, "middle", this.fontSize * 2 / 3);
+            + this._text(p[0], p[1], String(number), this.ALGORITHM_TEXT, "middle", this.fontSize * 2 / 3,
+                ' data-theme="fixed"');
     }
 
     // ----- Diagram -----
@@ -373,13 +374,14 @@ function main(argv) {
     const fs = require('fs');
     const path = require('path');
     const usage = 'Usage: node iec61499_ecc_to_svg.js input.fbt [-o output.svg] [--stdout] [--no-shadow]'
-        + ' [--settings file.ini] [--font FAMILY] [--font-size PX] [--embed-font] [--version]';
+        + ' [--settings file.ini] [--font FAMILY] [--font-size PX] [--embed-font] [--theme light|dark|auto] [--version]';
     if (argv.includes('--version')) {
         console.log(`iec61499_ecc_to_svg.js ${net.VERSION}`);
         return;
     }
-    const args = { showShadow: true };
-    const takeValue = { "-o": "output", "--output": "output", "--settings": "settings", "--font": "font", "--font-size": "fontSize" };
+    const args = { showShadow: true, theme: "light" };
+    const takeValue = { "-o": "output", "--output": "output", "--settings": "settings", "--font": "font", "--font-size": "fontSize",
+        "--theme": "theme" };
     for (let i = 0; i < argv.length; i++) {
         if (argv[i] in takeValue) {
             if (i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`);
@@ -403,6 +405,7 @@ function main(argv) {
     if (args.fontSize) settings.fontSize = parseInt(args.fontSize, 10);
     let svg = convertEccToSvg(fs.readFileSync(args.input, 'utf-8'), { showShadow: args.showShadow, settings });
     if (args.embedFont) svg = net.embedFonts(svg);
+    svg = require('./iec61499_theme.js').applyTheme(svg, args.theme);
     if (args.stdout) {
         console.log(svg);
         return;

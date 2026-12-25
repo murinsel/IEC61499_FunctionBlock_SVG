@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from iec61499_theme import THEMES, apply_theme
 from iec61499_network_to_svg import (
     __version__, BlockSizeSettings, NetworkSVGRenderer, _xml_escape, embed_fonts, load_block_size_settings,
 )
@@ -218,10 +219,11 @@ class EccRenderer:
         self.boxes.append(box)
         return f'<rect x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}" fill="{fill}"{extra}/>'
 
-    def _text(self, x: float, y: float, text: str, fill: str, anchor: str = "start", size: float = None) -> str:
+    def _text(self, x: float, y: float, text: str, fill: str, anchor: str = "start", size: float = None,
+              extra: str = "") -> str:
         size = size or self.font_size
         return (f'<text x="{_n(x)}" y="{_n(y + size * 0.35)}" font-family="{self.base.FONT_FAMILY}"'
-                f' font-size="{_n(size)}" fill="{fill}" text-anchor="{anchor}">{_xml_escape(text)}</text>')
+                f' font-size="{_n(size)}" fill="{fill}" text-anchor="{anchor}"{extra}>{_xml_escape(text)}</text>')
 
     # ----- States -----
 
@@ -302,7 +304,8 @@ class EccRenderer:
         r = self.NUMBER_RADIUS
         self.boxes.append((p[0] - r, p[1] - r, 2 * r, 2 * r))
         return (f'    <circle class="number" cx="{_n(p[0])}" cy="{_n(p[1])}" r="{r}" fill="{self.TRANSITION_COLOR}"/>'
-                + self._text(p[0], p[1], str(number), self.ALGORITHM_TEXT, "middle", self.font_size * 2 / 3))
+                + self._text(p[0], p[1], str(number), self.ALGORITHM_TEXT, "middle", self.font_size * 2 / 3,
+                             ' data-theme="fixed"'))
 
     # ----- Diagram -----
 
@@ -365,6 +368,8 @@ def main() -> int:
     parser.add_argument("--settings", help="Path to block_size_settings.ini (only [Font] is used)")
     parser.add_argument("--font", metavar="SPEC", help="CSS font-family stack or font file")
     parser.add_argument("--font-size", type=int, metavar="PX", help="Font size in pixels (default: 12)")
+    parser.add_argument("--theme", choices=THEMES, default="light",
+                        help="light (default), dark, or auto: one SVG that follows the viewer's setting")
     parser.add_argument("--embed-font", action="store_true",
                         help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
                              "so that it looks right without installed fonts")
@@ -390,6 +395,7 @@ def main() -> int:
             svg = convert_ecc_to_svg(path.read_bytes(), settings, not args.no_shadow)
             if args.embed_font:
                 svg = embed_fonts(svg)
+            svg = apply_theme(svg, args.theme)
             if args.stdout:
                 print(svg)
                 continue

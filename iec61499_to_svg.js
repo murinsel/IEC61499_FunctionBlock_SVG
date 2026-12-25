@@ -883,7 +883,7 @@ class SVGRenderer {
             iconContent = `
     <text x="${(iconX + (iconW - this._iconLetterWidth(iconLetter, 12)) / 2).toFixed(2)}" y="${centerY + 5}"
           font-family="${this.FONT_FAMILY}" font-size="12" font-weight="bold"
-          fill="#000000">${iconLetter}</text>`;
+          fill="#000000" data-theme="fixed">${iconLetter}</text>`;
         }
 
         return `
@@ -1414,7 +1414,7 @@ if (typeof module !== 'undefined' && module.exports) {
         }
         if (args.length === 0) {
             console.log('Usage: node iec61499_to_svg.js input.fbt [-o output.svg] [--no-comments] [--no-types] [--no-shadow]');
-            console.log('                                  [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font]');
+            console.log('                                  [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font] [--theme light|dark|auto]');
             console.log('                                  [--adapter-view plug|socket]');
             console.log('  --font/--font-italic take a CSS font-family stack, e.g. "Menlo, Consolas, monospace"');
             process.exit(1);
@@ -1425,7 +1425,8 @@ if (typeof module !== 'undefined' && module.exports) {
         const options = {
             showComments: true,
             showTypes: true,
-            showShadow: true
+            showShadow: true,
+            theme: 'light'
         };
 
         for (let i = 1; i < args.length; i++) {
@@ -1443,6 +1444,8 @@ if (typeof module !== 'undefined' && module.exports) {
                 options.fontItalic = args[++i];
             } else if (args[i] === '--font-size' && args[i + 1]) {
                 options.fontSize = parseInt(args[++i], 10);
+            } else if (args[i] === '--theme') {
+                options.theme = args[++i];
             } else if (args[i] === '--embed-font') {
                 options.embedFont = true;
             } else if (args[i] === '--adapter-view') {
@@ -1473,6 +1476,7 @@ if (typeof module !== 'undefined' && module.exports) {
 
             let svg = convertFbtToSvg(xmlContent, options);
             if (options.embedFont) svg = embedFonts(svg);
+            if (options.theme !== 'light') svg = require('./iec61499_theme.js').applyTheme(svg, options.theme);
             fs.writeFileSync(outputFile, svg, 'utf-8');
             console.log(`SVG written to: ${outputFile}`);
         } catch (error) {
