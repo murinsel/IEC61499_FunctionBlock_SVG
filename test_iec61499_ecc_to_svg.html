@@ -26,6 +26,7 @@
             <h3>XML Input (.fbt)</h3>
             <textarea id="xmlInput" placeholder="Paste a basic function block here..."></textarea>
             <label><input type="checkbox" id="showShadow" checked onchange="convert()"> Show Shadow</label><br>
+            <label>Theme <select id="theme" onchange="convert()"><option>light</option><option>dark</option><option>auto</option></select></label><br>
             <input type="file" id="fileInput" accept=".fbt" style="display:none" onchange="loadFile(this)">
             <button onclick="document.getElementById('fileInput').click()">Open File...</button>
             <button onclick="convert()">Convert to SVG</button>
@@ -40,6 +41,7 @@
 
     <script src="iec61499_network_to_svg.js"></script>
     <script src="iec61499_ecc_to_svg.js"></script>
+    <script src="iec61499_theme.js"></script>
     <script>
         const byId = id => document.getElementById(id);
         let svg = '';
@@ -66,6 +68,7 @@
             byId('svgOutput').innerHTML = svg = '';
             try {
                 svg = convertEccToSvg(byId('xmlInput').value, { showShadow: byId('showShadow').checked });
+                svg = applyTheme(svg, byId('theme').value);
                 byId('svgOutput').innerHTML = svg;
             } catch (e) {
                 byId('error').textContent = 'Error: ' + e.message;

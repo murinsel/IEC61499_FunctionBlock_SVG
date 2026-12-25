@@ -1,6 +1,6 @@
 # Spezifikation: Dunkles Design
 
-Stand: 2026-12-25. Design freigegeben, Umsetzung offen.
+Stand: 2026-12-26. Umgesetzt; der Vergleich mit dem dunklen Design der IDE steht noch aus.
 
 ## 1. Ziel
 

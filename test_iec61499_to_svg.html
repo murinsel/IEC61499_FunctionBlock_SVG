@@ -86,6 +86,7 @@
                 <label><input type="checkbox" id="showComments" checked> Show Comments</label>
                 <label><input type="checkbox" id="showTypes" checked> Show Types</label>
                 <label><input type="checkbox" id="showShadow" checked> Show Shadow</label>
+                <label>Theme <select id="theme" onchange="convertToSvg()"><option>light</option><option>dark</option><option>auto</option></select></label>
             </div>
 
             <input type="file" id="fileInput" accept=".fbt,.adp,.sub,.fct" style="display:none" onchange="loadFile(this)">
@@ -104,6 +105,7 @@
     </div>
 
     <script src="iec61499_to_svg.js"></script>
+    <script src="iec61499_theme.js"></script>
     <script>
         // Example FBT XML
         const exampleXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -159,7 +161,7 @@
                     showShadow: document.getElementById('showShadow').checked
                 };
 
-                const svg = convertFbtToSvg(xmlInput, options);
+                const svg = applyTheme(convertFbtToSvg(xmlInput, options), document.getElementById('theme').value);
                 svgOutput.innerHTML = svg;
             } catch (e) {
                 errorDiv.textContent = 'Error: ' + e.message;

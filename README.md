@@ -194,7 +194,7 @@ python3 iec61499_ecc_to_svg.py /path/to/dir --batch -o /output/dir
 node iec61499_ecc_to_svg.js input.fbt -o output.svg
 ```
 
-`--stdout`, `--no-shadow`, `--settings`, `--font`, `--font-size`, `--embed-font` and `--version` work as in the network converter. `--batch` skips blocks without an ECC.
+`--stdout`, `--no-shadow`, `--settings`, `--font`, `--font-size`, `--embed-font`, `--theme` and `--version` work as in the network converter. `--batch` skips blocks without an ECC.
 
 In a browser, open `test_iec61499_ecc_to_svg.html`, or load both scripts:
 
@@ -266,6 +266,25 @@ python3 -m unittest discover -s tests
 
 The `tgl/` directory contains TGL fonts (technical drawing standard) licensed under the [SIL Open Font License](tgl/Open%20Font%20License.txt). Install `TGL 0-17_std.ttf` (regular) and `TGL 0-16_std.ttf` (italic) for best results.
 
+### Dark theme
+
+All four converters draw in light or dark colors:
+
+| Theme | Result |
+|---|---|
+| `light` | Default |
+| `dark` | Always dark |
+| `auto` | One SVG that follows the light or dark setting of the viewer. Programs that do not support this show it in light colors |
+
+```bash
+python3 iec61499_network_to_svg.py input.fbt --theme dark
+node iec61499_ecc_to_svg.js input.fbt --theme auto --embed-font
+```
+
+The colors follow the dark theme of the 4diac IDE, except for ports and connections,
+which are more muted. Colors stored in `.sys` files stay as they are. In your own web
+page, load `iec61499_theme.js` and call `applyTheme(svg, 'dark')`.
+
 ### Embedding the font
 
 By default the SVG only names the font. Viewers without an installed TGL font
@@ -290,6 +309,7 @@ used for type names and the `Event` label; regular for everything else.
 | `--font-italic SPEC` | Font for italic text. Defaults to `--font` when only that is given |
 | `--font-size PX` | Font size. Default 14 (single FB) / 12 (network) |
 | `--embed-font` | Write the bundled TGL fonts into the SVG, see below |
+| `--theme light\|dark\|auto` | Colors, see "Dark theme" below. Default `light` |
 | `--adapter-view plug\|socket` | Adapter types only (single FB). `plug` draws the declaration, `socket` the mirrored interface (IEC 61499-1, 5.5.3). Default `plug` |
 
 A `SPEC` is either a **CSS font-family stack**, passed through to the SVG

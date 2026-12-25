@@ -139,6 +139,7 @@
 
             <div class="options">
                 <label><input type="checkbox" id="showShadow" checked> Show Shadow</label>
+                <label>Theme <select id="theme" onchange="convertToSvg()"><option>light</option><option>dark</option><option>auto</option></select></label>
                 <label><input type="checkbox" id="showGrid"> Show Grid</label>
             </div>
 
@@ -164,6 +165,7 @@
     </div>
 
     <script src="iec61499_network_to_svg.js"></script>
+    <script src="iec61499_theme.js"></script>
     <script>
         // Type library and settings storage
         let typeLibXmls = {};
@@ -239,7 +241,7 @@
                     settingsIni: settingsIniText
                 };
 
-                const svg = convertNetworkToSvg(xmlInput, options);
+                const svg = applyTheme(convertNetworkToSvg(xmlInput, options), document.getElementById('theme').value);
                 svgOutput.innerHTML = svg;
                 currentZoom = 1.0;
                 document.getElementById('zoomLevel').textContent = '100%';
