@@ -12,7 +12,7 @@
 
 const isNode = typeof module !== 'undefined' && module.exports;
 const net = isNode ? require('./iec61499_network_to_svg.js') : {
-    BlockSizeSettings, NetworkModel, NetworkParser, TypeResolver, loadBlockSizeSettings,
+    BlockSizeSettings, FBInstance, NetworkModel, NetworkParser, Port, TypeResolver, loadBlockSizeSettings,
     renderNetworkModel
 };
 
@@ -231,6 +231,98 @@ class NetworkViewBuilder {
         model.connections = model.connections.filter(c => this._known(c, names, model.comment));
         return model;
     }
+
+    buildResource(device, resource) {
+        const path = `${device.name}.${resource.name}`;
+        const model = new net.NetworkModel();
+        model.name = resource.name;
+        model.rootType = "Resource";
+        model.comment = title(`${this.system.name}.${path}`, resource.comment);
+
+        const local = this._load(resource.network);
+        for (const inst of this._typeInstances(resource, local, model)) {
+            inst.isTypeFb = true;
+            model.instances.push(inst);
+        }
+        model.instances.push(...local.instances);
+
+        const appConnections = [];
+        for (const app of this.system.applications) appConnections.push(...this._addMapped(app, path, model));
+
+        const names = new Set(model.instances.map(i => i.name));
+        for (const conn of local.connections) {
+            conn.source = this._localEndpoint(conn.source, names);
+            conn.destination = this._localEndpoint(conn.destination, names);
+            model.connections.push(conn);
+        }
+        model.connections = model.connections.filter(c => this._known(c, names, path));
+        model.connections.push(...appConnections);
+        return model;
+    }
+
+    _typeInstances(resource, local, model) {
+        const root = this.types.find("ResourceType", resource.typeName);
+        if (root) {
+            const typed = this._load(childOf(root, "FBNetwork"));
+            model.connections.push(...typed.connections);
+            return typed.instances;
+        }
+        warn(`resource type ${resource.typeName} not found`);
+        const usesStart = local.connections.some(c =>
+            [c.source, c.destination].some(e => splitEndpoint(e)[0] === "START"));
+        if (!usesStart || local.instances.some(i => i.name === "START")) return [];
+        const start = new net.FBInstance("START", "E_RESTART", 100, 0);
+        start.fbType = "ServiceInterfaceFB";
+        start.interfaceFixed = true;
+        start.eventOutputs = ["COLD", "WARM", "STOP"].map(n => new net.Port(n, "Event"));
+        return [start];
+    }
+
+    // Add the FBs mapped to this resource and return the connections among them.
+    _addMapped(app, path, model) {
+        const network = this._load(app.network);
+        const targets = new Map(network.instances.map(i => [i.name, this.system.mappings.get(`${app.name}.${i.name}`)]));
+        const mapped = new Map();
+        for (const inst of network.instances) {
+            const target = targets.get(inst.name);
+            if (target && target.resource === path) {
+                mapped.set(inst.name, inst);
+                inst.displayName = inst.name;
+                inst.name = `${app.name}/${inst.name}`;
+                inst.mappingColor = target.color;
+                model.instances.push(inst);
+            }
+        }
+
+        const inner = [];
+        for (const conn of network.connections) {
+            const [src, srcPort] = splitEndpoint(conn.source);
+            const [dst, dstPort] = splitEndpoint(conn.destination);
+            if (mapped.has(src) && mapped.has(dst)) {
+                conn.source = `${app.name}/${conn.source}`;
+                conn.destination = `${app.name}/${conn.destination}`;
+                inner.push(conn);
+                continue;
+            }
+            for (const [here, port, there, therePort] of [[src, srcPort, dst, dstPort], [dst, dstPort, src, srcPort]]) {
+                const target = targets.get(there);
+                if (mapped.has(here) && target && target.resource) {
+                    const links = mapped.get(here).portLinks;
+                    (links[port] = links[port] || []).push(`${target.resource}.${there}.${therePort}`);
+                }
+            }
+        }
+        return inner;
+    }
+
+    // Rewrite App.FB.Port to App/FB.Port; local FB.Port stays as it is.
+    _localEndpoint(endpoint, names) {
+        const parts = endpoint.split(".");
+        if (parts.length >= 3 && names.has(`${parts[0]}/${parts[1]}`)) {
+            return `${parts[0]}/${parts[1]}.${parts.slice(2).join(".")}`;
+        }
+        return endpoint;
+    }
 }
 
 // ===========================================================================
@@ -252,6 +344,8 @@ function convertSystemToSvgs(xmlText, options = {}) {
     const builder = new NetworkViewBuilder(system, types);
     const jobs = [
         ...system.applications.map(a => ({ view: "app", name: a.name, build: () => builder.buildApp(a) })),
+        ...system.devices.flatMap(d => d.resources.map(r => (
+            { view: "resource", name: `${d.name}.${r.name}`, build: () => builder.buildResource(d, r) }))),
     ];
     const inView = j => view === "all" || view === j.view;
     const selected = jobs.filter(j => inView(j) && (name === null || j.name === name));

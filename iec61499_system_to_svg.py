@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from iec61499_network_to_svg import (
-    BlockSizeSettings, Connection, NetworkModel, NetworkParser, TypeResolver,
-    load_block_size_settings, render_network_model,
+    BlockSizeSettings, Connection, FBInstance, NetworkModel, NetworkParser, Port,
+    TypeResolver, load_block_size_settings, render_network_model,
 )
 
 DEFAULT_COLOR = "#A0A0A0"
@@ -241,6 +241,82 @@ class NetworkViewBuilder:
                 return False
         return True
 
+    def build_resource(self, device: Device, resource: Resource) -> NetworkModel:
+        path = f"{device.name}.{resource.name}"
+        model = NetworkModel(name=resource.name, root_type="Resource")
+        model.comment = self._title(f"{self.system.name}.{path}", resource.comment)
+
+        local = self._load(resource.network)
+        for inst in self._type_instances(resource, local, model):
+            inst.is_type_fb = True
+            model.instances.append(inst)
+        model.instances.extend(local.instances)
+
+        app_connections = []
+        for app in self.system.applications:
+            app_connections.extend(self._add_mapped(app, path, model))
+
+        names = {inst.name for inst in model.instances}
+        for conn in local.connections:
+            conn.source = self._local_endpoint(conn.source, names)
+            conn.destination = self._local_endpoint(conn.destination, names)
+            model.connections.append(conn)
+        model.connections = [c for c in model.connections if self._known(c, names, path)]
+        model.connections.extend(app_connections)
+        return model
+
+    def _type_instances(self, resource: Resource, local: NetworkModel, model: NetworkModel) -> List[FBInstance]:
+        root = self.types.find("ResourceType", resource.type_name)
+        if root is not None:
+            typed = self._load(root.find("FBNetwork"))
+            model.connections.extend(typed.connections)
+            return typed.instances
+        _warn(f"resource type {resource.type_name} not found")
+        uses_start = any(self._split(e)[0] == "START"
+                         for c in local.connections for e in (c.source, c.destination))
+        if not uses_start or any(i.name == "START" for i in local.instances):
+            return []
+        return [FBInstance(
+            name="START", type_name="E_RESTART", x=100, fb_type="ServiceInterfaceFB", interface_fixed=True,
+            event_outputs=[Port(n, "Event") for n in ("COLD", "WARM", "STOP")])]
+
+    def _add_mapped(self, app: Application, path: str, model: NetworkModel) -> List[Connection]:
+        """Add the FBs mapped to this resource and return the connections among them."""
+        network = self._load(app.network)
+        targets = {i.name: self.system.mappings.get(f"{app.name}.{i.name}") for i in network.instances}
+        mapped = {}
+        for inst in network.instances:
+            target = targets[inst.name]
+            if target and target.resource == path:
+                mapped[inst.name] = inst
+                inst.display_name = inst.name
+                inst.name = f"{app.name}/{inst.name}"
+                inst.mapping_color = target.color
+                model.instances.append(inst)
+
+        inner = []
+        for conn in network.connections:
+            (src, src_port), (dst, dst_port) = self._split(conn.source), self._split(conn.destination)
+            if src in mapped and dst in mapped:
+                conn.source = f"{app.name}/{conn.source}"
+                conn.destination = f"{app.name}/{conn.destination}"
+                inner.append(conn)
+                continue
+            for here, port, there, there_port in ((src, src_port, dst, dst_port), (dst, dst_port, src, src_port)):
+                target = targets.get(there)
+                if here in mapped and target and target.resource:
+                    mapped[here].port_links.setdefault(port, []).append(
+                        f"{target.resource}.{there}.{there_port}")
+        return inner
+
+    @staticmethod
+    def _local_endpoint(endpoint: str, names: set) -> str:
+        """Rewrite App.FB.Port to App/FB.Port; local FB.Port stays as it is."""
+        parts = endpoint.split(".")
+        if len(parts) >= 3 and f"{parts[0]}/{parts[1]}" in names:
+            return f"{parts[0]}/{parts[1]}." + ".".join(parts[2:])
+        return endpoint
+
 
 # ===========================================================================
 # High-Level API
@@ -264,6 +340,8 @@ def convert_system_to_svgs(xml_text, type_lib_paths: List[str] = None, view: str
                             for f in sorted(Path(p).rglob(ext)))
     builder = NetworkViewBuilder(system, types)
     jobs = [("app", a.name, lambda a=a: builder.build_app(a)) for a in system.applications]
+    jobs += [("resource", f"{d.name}.{r.name}", lambda d=d, r=r: builder.build_resource(d, r))
+             for d in system.devices for r in d.resources]
 
     selected = [j for j in jobs if view in ("all", j[0]) and (name is None or j[1] == name)]
     if name is not None and not selected:
