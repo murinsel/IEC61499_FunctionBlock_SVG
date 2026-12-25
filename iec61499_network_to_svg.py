@@ -8,10 +8,11 @@ diagrams in the style of 4diac IDE's network view.
 Shows FB instances as boxes with event/data/adapter connections routed between them.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 import xml.etree.ElementTree as ET
 import argparse
+import base64
 import configparser
 import sys
 import os
@@ -3077,11 +3078,31 @@ def render_network_model(model: NetworkModel, resolver: TypeResolver, settings: 
     return renderer.render(model, layout)
 
 
+def embed_fonts(svg: str) -> str:
+    """Write the bundled TGL fonts the drawing uses into its @font-face rules.
+
+    Without this the fonts must be installed, and Safari ignores even those.
+    """
+    style, _, body = svg.partition("</style>")
+    embedded = False
+    for face in ("TGL 0-17_std", "TGL 0-16_std"):
+        source = f'src: local("{face}")'
+        if source in style and face in body:
+            data = base64.b64encode((Path(__file__).parent / "tgl" / f"{face}.ttf").read_bytes()).decode("ascii")
+            style = style.replace(source, f'{source}, url("data:font/ttf;base64,{data}") format("truetype")')
+            embedded = True
+    if not embedded:
+        print("Warning: --embed-font has no effect, the drawing does not use the bundled TGL fonts", file=sys.stderr)
+        return svg
+    return f"{style}</style>{body}"
+
+
 def convert_network_to_svg(xml_source, output_path: str = None,
                            type_lib = None,
                            show_shadow: bool = True,
                            show_grid: bool = False,
-                           settings: BlockSizeSettings = None) -> str:
+                           settings: BlockSizeSettings = None,
+                           embed_font: bool = False) -> str:
     """Convert an IEC 61499 network XML to SVG.
 
     Args:
@@ -3090,6 +3111,7 @@ def convert_network_to_svg(xml_source, output_path: str = None,
         type_lib: Type library root directory or list of directories
         show_shadow: Enable drop shadow
         settings: Block size settings (default: load from block_size_settings.ini)
+        embed_font: Write the bundled TGL fonts into the SVG
 
     Returns:
         SVG string
@@ -3115,6 +3137,8 @@ def convert_network_to_svg(xml_source, output_path: str = None,
             type_lib_paths.append(input_dir)
 
     svg = render_network_model(model, TypeResolver(type_lib_paths), settings, show_shadow, show_grid)
+    if embed_font:
+        svg = embed_fonts(svg)
 
     # Write output
     if output_path:
@@ -3130,7 +3154,8 @@ def convert_batch(input_dir: str, output_dir: str,
                   show_shadow: bool = True,
                   show_grid: bool = False,
                   recursive: bool = True,
-                  settings: BlockSizeSettings = None) -> int:
+                  settings: BlockSizeSettings = None,
+                  embed_font: bool = False) -> int:
     """Batch convert all network files in a directory."""
     input_path = Path(input_dir)
     output_path = Path(output_dir)
@@ -3161,7 +3186,8 @@ def convert_batch(input_dir: str, output_dir: str,
                                       type_lib=type_lib,
                                       show_shadow=show_shadow,
                                       show_grid=show_grid,
-                                      settings=settings)
+                                      settings=settings,
+                                      embed_font=embed_font)
                 count += 1
             except Exception as e:
                 print(f"Error converting {f}: {e}", file=sys.stderr)
@@ -3199,6 +3225,9 @@ def main():
                              "Defaults to --font when only that is given.")
     parser.add_argument("--font-size", type=int, metavar="PX",
                         help="Font size in pixels (default: 12)")
+    parser.add_argument("--embed-font", action="store_true",
+                        help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
+                             "so that it looks right without installed fonts")
 
     args = parser.parse_args()
     input_path = Path(args.input)
@@ -3232,14 +3261,16 @@ def main():
                             show_shadow=show_shadow,
                             show_grid=show_grid,
                             recursive=not args.no_recursive,
-                            settings=settings)
+                            settings=settings,
+                            embed_font=args.embed_font)
         print(f"Converted {count} network files to {output_dir}")
     elif args.stdout:
         svg = convert_network_to_svg(str(input_path),
                                      type_lib=type_lib_paths,
                                      show_shadow=show_shadow,
                                      show_grid=show_grid,
-                                     settings=settings)
+                                     settings=settings,
+                                     embed_font=args.embed_font)
         print(svg)
     else:
         output_path = args.output or str(input_path.with_suffix('.network.svg'))
@@ -3247,7 +3278,8 @@ def main():
                               type_lib=type_lib_paths,
                               show_shadow=show_shadow,
                               show_grid=show_grid,
-                              settings=settings)
+                              settings=settings,
+                              embed_font=args.embed_font)
         print(f"Written to {output_path}")
 
 

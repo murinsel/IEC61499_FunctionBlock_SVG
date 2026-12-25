@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FBType Name="EccDemo" Comment="Test block for the ECC converter">
+  <InterfaceList>
+    <EventInputs><Event Name="REQ" Type="Event"/><Event Name="STOP" Type="Event"/></EventInputs>
+    <EventOutputs><Event Name="CNF" Type="Event"/></EventOutputs>
+    <InputVars><VarDeclaration Name="CV" Type="INT"/></InputVars>
+    <Sockets><AdapterDeclaration Name="Cmd" Type="ACmd"/></Sockets>
+  </InterfaceList>
+  <BasicFB>
+    <ECC>
+      <ECState Name="START" Comment="Initial" x="1000" y="1000"/>
+      <ECState Name="Run" x="2600" y="300">
+        <ECAction Algorithm="Count" Output="CNF"/>
+        <ECAction Algorithm="Update"/>
+        <ECAction Output="Cmd.DONE"/>
+      </ECState>
+      <ECState Name="Halt" x="2600" y="1700"><ECAction Algorithm="Reset" Output="CNF"/></ECState>
+      <ECTransition Source="START" Destination="Run" Condition="REQ[CV &lt; 5]" x="1900" y="500"/>
+      <ECTransition Source="START" Destination="Halt" Condition="STOP" x="1900" y="1600"/>
+      <ECTransition Source="START" Destination="Halt" Condition="Cmd.REQ[Cmd.CODE = 1]" x="1500" y="1300"/>
+      <ECTransition Source="Run" Destination="START" Condition="1" x="1700" y="900"/>
+      <ECTransition Source="Halt" Destination="START" Condition="1" x="900" y="1800"/>
+      <ECTransition Source="Halt" Destination="Halt" Condition="STOP" x="2650" y="2100"/>
+    </ECC>
+    <Algorithm Name="Count"><ST Text="CV := CV + 1;"/></Algorithm>
+  </BasicFB>
+</FBType>

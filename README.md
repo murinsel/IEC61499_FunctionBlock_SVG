@@ -34,6 +34,12 @@ Available as both a **Python** script and a **JavaScript** module (browser + Nod
 - Shows connections to other resources as link symbols with their targets as tooltip
 - Grows the drawing area so that no block, label or line leaves the frame
 
+### ECC Converter
+- Renders the execution control chart (ECC) of basic function blocks (`.fbt`)
+- Keeps the positions of states and transitions, with the curves and colors of the 4diac IDE
+- Shows algorithms, output events, conditions and the evaluation order of transitions
+- Moves the order numbers along their lines so that they stay readable
+
 ### Common
 - Uses TGL fonts for authentic technical drawing style
 - Dual Python/JavaScript implementations with identical output
@@ -173,6 +179,31 @@ node iec61499_system_to_svg.js Demo.sys -o out/ --type-lib /path/to/type/library
 
 In a browser, open `test_iec61499_system_to_svg.html`.
 
+### ECC Converter
+
+Renders the states and transitions of a basic function block.
+
+```bash
+# Single file; without -o the result is written to input.ecc.svg
+python3 iec61499_ecc_to_svg.py input.fbt -o output.svg
+
+# All basic function blocks below a directory (Python only)
+python3 iec61499_ecc_to_svg.py /path/to/dir --batch -o /output/dir
+
+# Node.js
+node iec61499_ecc_to_svg.js input.fbt -o output.svg
+```
+
+`--stdout`, `--no-shadow`, `--settings`, `--font`, `--font-size`, `--embed-font` and `--version` work as in the network converter. `--batch` skips blocks without an ECC.
+
+In a browser, open `test_iec61499_ecc_to_svg.html`, or load both scripts:
+
+```html
+<script src="iec61499_network_to_svg.js"></script>
+<script src="iec61499_ecc_to_svg.js"></script>
+<script>const svg = convertEccToSvg(xmlString, { showShadow: true });</script>
+```
+
 ### Settings File (`block_size_settings.ini`)
 
 Controls block rendering dimensions and type library paths for network diagrams:
@@ -235,6 +266,19 @@ python3 -m unittest discover -s tests
 
 The `tgl/` directory contains TGL fonts (technical drawing standard) licensed under the [SIL Open Font License](tgl/Open%20Font%20License.txt). Install `TGL 0-17_std.ttf` (regular) and `TGL 0-16_std.ttf` (italic) for best results.
 
+### Embedding the font
+
+By default the SVG only names the font. Viewers without an installed TGL font
+show Times New Roman instead, and Safari does so even if the font is installed.
+`--embed-font` writes the TGL fonts the drawing uses into the SVG, so that it
+looks the same everywhere. Each file grows by about 100 KB, or 190 KB with italic
+text. The option only covers the bundled TGL fonts, not those chosen with `--font`.
+
+```bash
+python3 iec61499_network_to_svg.py input.fbt --embed-font
+node iec61499_network_to_svg.js input.fbt --embed-font
+```
+
 ### Choosing a different font
 
 All four converters accept a regular and an italic font, plus a size. Italic is
@@ -245,6 +289,7 @@ used for type names and the `Event` label; regular for everything else.
 | `--font SPEC` | Font for regular text |
 | `--font-italic SPEC` | Font for italic text. Defaults to `--font` when only that is given |
 | `--font-size PX` | Font size. Default 14 (single FB) / 12 (network) |
+| `--embed-font` | Write the bundled TGL fonts into the SVG, see below |
 | `--adapter-view plug\|socket` | Adapter types only (single FB). `plug` draws the declaration, `socket` the mirrored interface (IEC 61499-1, 5.5.3). Default `plug` |
 
 A `SPEC` is either a **CSS font-family stack**, passed through to the SVG

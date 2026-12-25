@@ -17,6 +17,8 @@ try {
         result = net.convertNetworkToSvg(job.xml, options);
     } else if (job.tool === 'single') {
         result = require(path.join(root, 'iec61499_to_svg.js')).convertFbtToSvg(job.xml, job.options);
+    } else if (job.tool === 'ecc') {
+        result = require(path.join(root, 'iec61499_ecc_to_svg.js')).convertEccToSvg(job.xml, options);
     } else {
         result = require(path.join(root, 'iec61499_system_to_svg.js')).convertSystemToSvgs(job.xml, options);
     }

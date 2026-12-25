@@ -566,7 +566,7 @@ function main(argv) {
     const fs = require('fs');
     const path = require('path');
     const usage = 'Usage: node iec61499_system_to_svg.js input.sys [-o dir|file.svg] [--view app|resource|sysconf|all]'
-        + ' [--name NAME] [--type-lib path] [--stdout] [--no-shadow] [--grid] [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--version]';
+        + ' [--name NAME] [--type-lib path] [--stdout] [--no-shadow] [--grid] [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font] [--version]';
     if (argv.includes('--version')) {
         console.log(`iec61499_system_to_svg.js ${net.VERSION}`);
         return;
@@ -580,6 +580,7 @@ function main(argv) {
         else if (argv[i] === "--type-lib") args.typeLibs.push(argv[++i]);
         else if (argv[i] === "--stdout") args.stdout = true;
         else if (argv[i] === "--no-shadow") args.showShadow = false;
+        else if (argv[i] === "--embed-font") args.embedFont = true;
         else if (argv[i] === "--grid") args.showGrid = true;
         else if (!argv[i].startsWith("-") && !args.input) args.input = argv[i];
         else throw new Error(`Unknown argument ${argv[i]}\n${usage}`);
@@ -601,6 +602,7 @@ function main(argv) {
     const library = net.loadTypeLibraryFromDisk([...new Set([...settings.typeLibPaths, ...args.typeLibs])], inputDir);
     const xmlText = fs.readFileSync(args.input, 'utf-8');
     const views = convertSystemToSvgs(xmlText, { ...args, ...library, settings });
+    if (args.embedFont) views.forEach(view => { view.svg = net.embedFonts(view.svg); });
 
     const singleFile = args.output && args.output.toLowerCase().endsWith(".svg");
     if ((args.stdout || singleFile) && views.length !== 1) {

@@ -6,10 +6,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Converts IEC 61499 function block XML definitions (`.fbt`, `.adp`, `.sub`, `.fct`) and systems (`.sys`) into SVG graphics styled like Eclipse 4diac IDE. Dual Python/JavaScript implementations with mirror functionality.
 
-Three converter pipelines:
+Four converter pipelines:
 - **Single FB converter** (`iec61499_to_svg.py/.js`) — renders individual FB signatures with ports, labels, association lines
 - **Network converter** (`iec61499_network_to_svg.py/.js`) — renders internal network diagrams of composite FBs and SubApps with instances, connections, and interface sidebars
 - **System converter** (`iec61499_system_to_svg.py/.js`) — renders applications, resources and the system configuration of `.sys` files; reuses the network converter
+- **ECC converter** (`iec61499_ecc_to_svg.py/.js`) — renders the execution control chart of basic FBs; reuses fonts, text measurement and SVG header of the network converter
 
 ## Commands
 
@@ -25,6 +26,9 @@ python3 iec61499_network_to_svg.py /path/to/dir --batch --type-lib /lib/path -o 
 
 # System views (app, resource, sysconf)
 python3 iec61499_system_to_svg.py input.sys -o /output/dir --type-lib /lib/path
+
+# ECC of a basic function block
+python3 iec61499_ecc_to_svg.py input.fbt -o output.svg
 
 # Tests (JavaScript tests need jsdom)
 python3 -m unittest discover -s tests
@@ -57,6 +61,9 @@ Input XML → Parser → Data Model → Type Resolver (network only) → Layout 
 
 ### System pipeline
 `SystemParser.parse()` → `SystemModel` → `NetworkViewBuilder` builds one `NetworkModel` per application or resource → `render_network_model()`. `SystemConfigRenderer` draws devices and segments. Mapped blocks in resource views have the internal name `App/FB`; `display_name` holds the label.
+
+### ECC pipeline
+`parse_ecc()` → `Ecc` (states, transitions) → `TransitionRouter.route()` returns the seven points of two Bezier curves through the stored transition point (rules of `ECCTransitionRouter` and `ECStateConnectionAnchor` in the 4diac IDE) → `EccRenderer.render()`. Deliberate difference from the IDE: order numbers move along the line to a free place. Coordinates go through `_n()` so that both languages round alike.
 
 ### Key data model classes
 - `Port`: name, port_type, comment, associated_vars
@@ -93,6 +100,9 @@ Network layout uses canvas→pixel scale (default 0.05), 20-unit grid snap, auto
   canvas the layout computed for it. Raqm would give subpixel advances directly but is
   frequently absent from Pillow builds. The JS converters measure via Canvas `measureText`,
   which is already subpixel — they need no equivalent workaround.
+- `--embed-font` runs on the finished SVG (`embed_fonts()` / `embedFonts()`): it adds the bundled
+  TGL files as data URLs after `local(...)`. The single FB converter has its own copy because it
+  names the family `TGL`. Safari never finds TGL through `local(...)`, even if it is installed.
 - Measuring font vs rendering font must agree. The JS `_measureText` has to expand the bare
   `TGL` family to its `_std` face names, because a measurement canvas does not see the SVG's
   `@font-face` block.
