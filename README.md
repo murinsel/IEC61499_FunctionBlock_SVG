@@ -1,6 +1,6 @@
 # IEC 61499 Function Block to SVG Converter
 
-Converts IEC 61499 function block XML definitions (`.fbt`, `.adp`, and `.sub` files) into SVG graphics styled like the [Eclipse 4diac IDE](https://eclipse.dev/4diac/).
+Converts IEC 61499 function block XML definitions (`.fbt`, `.adp`, and `.sub` files) and systems (`.sys` files) into SVG graphics styled like the [Eclipse 4diac IDE](https://eclipse.dev/4diac/).
 
 Available as both a **Python** script and a **JavaScript** module (browser + Node.js).
 
@@ -23,6 +23,12 @@ Available as both a **Python** script and a **JavaScript** module (browser + Nod
 - U-turn routing with dx1/dx2/dy bend hints from 4diac XML
 - Optional background grid with three hierarchy levels (dotted, dashed, thick dashed)
 - Configurable block sizes and margins via INI settings file
+
+### System Converter
+- Renders `.sys` files as separate SVGs: one per application, one per resource, and the system configuration
+- Marks mapped blocks with a bar in the device color
+- Shows connections to other resources as link symbols with their targets as tooltip
+- Grows the drawing area so that no block, label or line leaves the frame
 
 ### Common
 - Uses TGL fonts for authentic technical drawing style
@@ -124,6 +130,28 @@ node iec61499_network_to_svg.js input.fbt -o output.svg --type-lib /path/to/type
 
 Requires `jsdom` (`npm install jsdom`).
 
+### System Converter
+
+Renders the applications, resources and the system configuration of a `.sys` file.
+
+```bash
+# All views into a directory
+python3 iec61499_system_to_svg.py Demo.sys -o out/ --type-lib /path/to/type/library
+
+# One view into a file
+python3 iec61499_system_to_svg.py Demo.sys --view resource --name PLC.RES1 -o res1.svg
+
+# All systems below a directory (Python only)
+python3 iec61499_system_to_svg.py /path/to/dir --batch -o out/
+
+# Node.js
+node iec61499_system_to_svg.js Demo.sys -o out/ --type-lib /path/to/type/library
+```
+
+`--view` takes `app`, `resource`, `sysconf` or `all` (default). `--name` selects one application (`App`) or resource (`Device.Resource`). Without `-o` the files are written next to the input: `<System>.app.<App>.svg`, `<System>.res.<Device>.<Resource>.svg` and `<System>.sysconf.svg`. The type library should also contain the `.res` and `.dev` types. `--stdout`, `--no-shadow`, `--grid` and `--settings` are supported as well.
+
+In a browser, open `test_iec61499_system_to_svg.html`.
+
 ### Settings File (`block_size_settings.ini`)
 
 Controls block rendering dimensions and type library paths for network diagrams:
@@ -154,6 +182,13 @@ path2 = /path/to/another/library
 
 - **Python**: stdlib only (Python 3). Optional `Pillow` for accurate text measurement (`pip install Pillow`).
 - **Node.js**: Requires `jsdom` (`npm install jsdom`).
+
+## Tests
+
+```bash
+npm install --no-save jsdom   # without it the JavaScript tests are skipped
+python3 -m unittest discover -s tests
+```
 
 ## Fonts
 

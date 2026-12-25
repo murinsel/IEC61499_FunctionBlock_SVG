@@ -4,11 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Converts IEC 61499 function block XML definitions (`.fbt`, `.adp`, `.sub`) into SVG graphics styled like Eclipse 4diac IDE. Dual Python/JavaScript implementations with mirror functionality.
+Converts IEC 61499 function block XML definitions (`.fbt`, `.adp`, `.sub`) and systems (`.sys`) into SVG graphics styled like Eclipse 4diac IDE. Dual Python/JavaScript implementations with mirror functionality.
 
-Two converter pipelines:
+Three converter pipelines:
 - **Single FB converter** (`iec61499_to_svg.py/.js`) — renders individual FB signatures with ports, labels, association lines
 - **Network converter** (`iec61499_network_to_svg.py/.js`) — renders internal network diagrams of composite FBs and SubApps with instances, connections, and interface sidebars
+- **System converter** (`iec61499_system_to_svg.py/.js`) — renders applications, resources and the system configuration of `.sys` files; reuses the network converter
 
 ## Commands
 
@@ -21,6 +22,12 @@ python3 iec61499_to_svg.py input.fbt --stdout --no-comments --no-types --no-shad
 # Network diagram
 python3 iec61499_network_to_svg.py input.fbt -o output.network.svg
 python3 iec61499_network_to_svg.py /path/to/dir --batch --type-lib /lib/path -o /output/dir
+
+# System views (app, resource, sysconf)
+python3 iec61499_system_to_svg.py input.sys -o /output/dir --type-lib /lib/path
+
+# Tests (JavaScript tests need jsdom)
+python3 -m unittest discover -s tests
 
 # JavaScript (Node.js, requires: npm install jsdom)
 node iec61499_to_svg.js input.fbt -o output.svg
@@ -47,6 +54,9 @@ Input XML → Parser → Data Model → Type Resolver (network only) → Layout 
 
 ### Network pipeline
 `NetworkParser.parse()` → `NetworkModel` → `TypeResolver.resolve()` fills instance interfaces from type library or infers from connections → `NetworkLayoutEngine.layout()` computes positions/sizes → `ConnectionRouter.route()` generates orthogonal paths → `NetworkSVGRenderer.render()` emits SVG.
+
+### System pipeline
+`SystemParser.parse()` → `SystemModel` → `NetworkViewBuilder` builds one `NetworkModel` per application or resource → `render_network_model()`. `SystemConfigRenderer` draws devices and segments. Mapped blocks in resource views have the internal name `App/FB`; `display_name` holds the label.
 
 ### Key data model classes
 - `Port`: name, port_type, comment, associated_vars
