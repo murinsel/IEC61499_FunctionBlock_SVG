@@ -1,6 +1,6 @@
 # Spezifikation: Dunkles Design
 
-Stand: 2026-12-26. Umgesetzt; der Vergleich mit dem dunklen Design der IDE steht noch aus.
+Stand: 2026-12-26. Umgesetzt und mit dem dunklen Design der IDE verglichen.
 
 ## 1. Ziel
 
@@ -70,7 +70,7 @@ Die Farben der IDE leuchten neben den grauen Umrandungen zu stark. Hier behalten
 
 | Typ | hell | IDE dunkel | hier dunkel |
 |---|---|---|---|
-| Ereignis | `#63B31F` | `#B5E26A` | `#89A362` |
+| Ereignis | `#63B31F` | `#B5E26A` (*) | `#89A362` |
 | BOOL | `#A3B08F` | `#C7D3B0` | `#929E7C` |
 | Bit | `#82A3A9` | `#87A7AC` | `#7F9FA4` |
 | INT | `#18519E` | `#3366CC` | `#5B7AB3` |
@@ -78,6 +78,8 @@ Die Farben der IDE leuchten neben den grauen Umrandungen zu stark. Hier behalten
 | STRING | `#BD8663` | `#C8966E` | `#BE8C65` |
 | Daten | `#3366FF` | `#6699FF` | `#88A8E4` |
 | Adapter | `#845DAF` | `#845DAF` | `#A589C8` |
+
+(*) Dieser Wert steht in der CSS-Datei der IDE, wirkt dort aber nicht: Ein überzähliges Anführungszeichen in der Zeile verhindert es. Die IDE zeichnet Ereignisse auch dunkel im hellen Grün `#63B31F`.
 
 Der innere Streifen von Doppellinien hat die Farbe des Hintergrunds.
 
@@ -93,3 +95,13 @@ Die helle Innenfarbe von Doppellinien wird berechnet. Python schneidet dabei ab,
 - Python und JavaScript liefern für dasselbe SVG dasselbe Ergebnis und berechnen dieselben Innenfarben.
 - Die Prüfsummen der Netzwerkansichten bleiben gültig, wenn man die Kennzeichnung ausblendet.
 - Sichtprüfung in WebKit: `auto` sieht in dunkler Umgebung aus wie `dark` und in heller wie `light`.
+
+## 6. Vergleich mit der IDE
+
+Verglichen am 2026-12-26 im dunklen Design: Einzelblock und ECC von `E_STOPWATCH`, dazu ein Einzelblock mit vielen Datentypen und ein Anwendungsnetzwerk. Seitenleisten und Systemkonfiguration wurden nicht verglichen.
+
+- **ECC:** Zustände, Algorithmen, Ereignisse und Übergänge haben dieselben Farben. Die Nummern sind hier dunkel statt hell, damit sie auf dem grauen Kreis lesbar sind.
+- **Blöcke:** gleiche Füllung.
+- **Hintergrund:** in der IDE etwas dunkler (etwa `#202024`).
+- **Schrift:** Anschlussnamen und Kommentare sind in der IDE neutral grau, nur der Typname ist bläulich hell. Hier haben alle Texte die hellere Farbe des Typnamens.
+- **Doppellinien:** in der IDE innen heller, hier innen dunkel, damit sie nicht leuchten.
