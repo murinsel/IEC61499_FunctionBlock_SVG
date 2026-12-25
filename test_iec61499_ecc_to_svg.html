@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IEC 61499 ECC to SVG Converter</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background-color: #f5f5f5; }
+        h1 { color: #333; }
+        .container { display: flex; gap: 20px; flex-wrap: wrap; }
+        .panel { background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .input-panel { flex: 1; min-width: 320px; }
+        .output-panel { flex: 2; min-width: 320px; }
+        textarea { width: 100%; height: 350px; font-family: monospace; font-size: 12px; box-sizing: border-box; }
+        button { background-color: #4CAF50; color: white; padding: 10px 20px; border: none; border-radius: 4px;
+                 cursor: pointer; margin: 10px 5px 10px 0; }
+        button:hover { background-color: #45a049; }
+        #svgOutput { overflow: auto; min-height: 400px; }
+        #error { color: red; }
+    </style>
+</head>
+<body>
+    <h1>IEC 61499 ECC to SVG Converter</h1>
+    <div class="container">
+        <div class="panel input-panel">
+            <h3>XML Input (.fbt)</h3>
+            <textarea id="xmlInput" placeholder="Paste a basic function block here..."></textarea>
+            <label><input type="checkbox" id="showShadow" checked onchange="convert()"> Show Shadow</label><br>
+            <input type="file" id="fileInput" accept=".fbt" style="display:none" onchange="loadFile(this)">
+            <button onclick="document.getElementById('fileInput').click()">Open File...</button>
+            <button onclick="convert()">Convert to SVG</button>
+            <button onclick="downloadSvg()">Download SVG</button>
+            <div id="error"></div>
+        </div>
+        <div class="panel output-panel">
+            <h3>SVG Output</h3>
+            <div id="svgOutput"></div>
+        </div>
+    </div>
+
+    <script src="iec61499_network_to_svg.js"></script>
+    <script src="iec61499_ecc_to_svg.js"></script>
+    <script>
+        const byId = id => document.getElementById(id);
+        let svg = '';
+
+        byId('xmlInput').value = `<FBType Name="EccDemo">
+  <BasicFB>
+    <ECC>
+      <ECState Name="START" x="1000" y="1000"/>
+      <ECState Name="Run" x="2600" y="300">
+        <ECAction Algorithm="Count" Output="CNF"/>
+        <ECAction Output="Cmd.DONE"/>
+      </ECState>
+      <ECState Name="Halt" x="2600" y="1700"><ECAction Algorithm="Reset" Output="CNF"/></ECState>
+      <ECTransition Source="START" Destination="Run" Condition="REQ[CV &lt; 5]" x="1900" y="500"/>
+      <ECTransition Source="START" Destination="Halt" Condition="STOP" x="1900" y="1600"/>
+      <ECTransition Source="Run" Destination="START" Condition="1" x="1700" y="900"/>
+      <ECTransition Source="Halt" Destination="START" Condition="1" x="900" y="1800"/>
+    </ECC>
+  </BasicFB>
+</FBType>`;
+
+        function convert() {
+            byId('error').textContent = '';
+            byId('svgOutput').innerHTML = svg = '';
+            try {
+                svg = convertEccToSvg(byId('xmlInput').value, { showShadow: byId('showShadow').checked });
+                byId('svgOutput').innerHTML = svg;
+            } catch (e) {
+                byId('error').textContent = 'Error: ' + e.message;
+            }
+        }
+
+        function loadFile(input) {
+            const file = input.files[0];
+            if (!file) return;
+            file.text().then(text => {
+                byId('xmlInput').value = text;
+                convert();
+            });
+            input.value = '';
+        }
+
+        function downloadSvg() {
+            if (!svg) return;
+            const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'ecc.svg';
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        window.onload = convert;
+    </script>
+</body>
+</html>

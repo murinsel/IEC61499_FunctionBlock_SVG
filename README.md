@@ -34,6 +34,12 @@ Available as both a **Python** script and a **JavaScript** module (browser + Nod
 - Shows connections to other resources as link symbols with their targets as tooltip
 - Grows the drawing area so that no block, label or line leaves the frame
 
+### ECC Converter
+- Renders the execution control chart (ECC) of basic function blocks (`.fbt`)
+- Keeps the positions of states and transitions, with the curves and colors of the 4diac IDE
+- Shows algorithms, output events, conditions and the evaluation order of transitions
+- Moves the order numbers along their lines so that they stay readable
+
 ### Common
 - Uses TGL fonts for authentic technical drawing style
 - Dual Python/JavaScript implementations with identical output
@@ -172,6 +178,31 @@ node iec61499_system_to_svg.js Demo.sys -o out/ --type-lib /path/to/type/library
 `--view` takes `app`, `resource`, `sysconf` or `all` (default). `--name` selects one application (`App`) or resource (`Device.Resource`). Without `-o` the files are written next to the input: `<System>.app.<App>.svg`, `<System>.res.<Device>.<Resource>.svg` and `<System>.sysconf.svg`. The type library should also contain the `.res` and `.dev` types. `--stdout`, `--no-shadow`, `--grid`, `--settings`, `--font`, `--font-italic`, `--font-size` and `--version` work as in the network converter.
 
 In a browser, open `test_iec61499_system_to_svg.html`.
+
+### ECC Converter
+
+Renders the states and transitions of a basic function block.
+
+```bash
+# Single file; without -o the result is written to input.ecc.svg
+python3 iec61499_ecc_to_svg.py input.fbt -o output.svg
+
+# All basic function blocks below a directory (Python only)
+python3 iec61499_ecc_to_svg.py /path/to/dir --batch -o /output/dir
+
+# Node.js
+node iec61499_ecc_to_svg.js input.fbt -o output.svg
+```
+
+`--stdout`, `--no-shadow`, `--settings`, `--font`, `--font-size` and `--version` work as in the network converter. `--batch` skips blocks without an ECC.
+
+In a browser, open `test_iec61499_ecc_to_svg.html`, or load both scripts:
+
+```html
+<script src="iec61499_network_to_svg.js"></script>
+<script src="iec61499_ecc_to_svg.js"></script>
+<script>const svg = convertEccToSvg(xmlString, { showShadow: true });</script>
+```
 
 ### Settings File (`block_size_settings.ini`)
 

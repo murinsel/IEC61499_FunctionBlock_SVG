@@ -33,6 +33,7 @@ jobs:
           python -m py_compile iec61499_to_svg.py
           python -m py_compile iec61499_network_to_svg.py
           python -m py_compile iec61499_system_to_svg.py
+          python -m py_compile iec61499_ecc_to_svg.py
       - name: Render fixtures
         run: |
           python iec61499_to_svg.py tests/fixtures/ExampleFB.fbt -o /tmp/py_ExampleFB.svg
@@ -71,6 +72,7 @@ jobs:
           node --check iec61499_to_svg.js
           node --check iec61499_network_to_svg.js
           node --check iec61499_system_to_svg.js
+          node --check iec61499_ecc_to_svg.js
       - name: Render fixtures
         run: |
           node iec61499_to_svg.js tests/fixtures/ExampleFB.fbt -o /tmp/js_ExampleFB.svg
@@ -117,7 +119,7 @@ jobs:
         with:
           node-version: 22
       - name: Run ESLint
-        run: npx --yes eslint@8 iec61499_to_svg.js iec61499_network_to_svg.js
+        run: npx --yes eslint@8 iec61499_to_svg.js iec61499_network_to_svg.js iec61499_ecc_to_svg.js
 
   version-consistency:
     name: Version consistency (all 4 converters)
