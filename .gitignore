@@ -7,6 +7,7 @@ __pycache__/
 
 # Generated SVG files (test output)
 *.svg
+!docs/images/*.svg
 !tgl/*.svg
 
 # Claude Code

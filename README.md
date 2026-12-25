@@ -141,6 +141,20 @@ Requires `jsdom` (`npm install jsdom`).
 
 Renders the applications, resources and the system configuration of a `.sys` file.
 
+**Application:** the bar at the bottom of a block shows the device it is mapped to.
+
+![Application view with blocks mapped to three devices](docs/images/system-app.svg)
+
+**Resource:** the lock marks blocks of the resource type, chain symbols mark connections to other resources.
+
+![Resource view with start block, communication blocks and link symbols](docs/images/system-resource.svg)
+
+**System configuration:** devices with their resources, connected by a network segment.
+
+![System configuration with five devices and an Ethernet segment](docs/images/system-config.svg)
+
+<sub>Rendered from [`SystemTests.sys`](https://github.com/eclipse-4diac/4diac-examples/blob/71e8cfcc518c379652a7bf30fcfe40d7dc85a003/SystemTests/SystemTests.sys) of the [Eclipse 4diac examples](https://github.com/eclipse-4diac/4diac-examples), licensed under the [EPL 2.0](https://www.eclipse.org/legal/epl-2.0/). Text in these pictures is converted to outlines, so they look the same without the TGL fonts.</sub>
+
 ```bash
 # All views into a directory
 python3 iec61499_system_to_svg.py Demo.sys -o out/ --type-lib /path/to/type/library
