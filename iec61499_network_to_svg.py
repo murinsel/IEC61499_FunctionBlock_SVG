@@ -8,7 +8,7 @@ diagrams in the style of 4diac IDE's network view.
 Shows FB instances as boxes with event/data/adapter connections routed between them.
 """
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 import xml.etree.ElementTree as ET
 import argparse
@@ -2146,9 +2146,10 @@ class NetworkSVGRenderer:
             r1, g1, b1 = x, 0, c
         else:
             r1, g1, b1 = c, 0, x
-        ro = int(min(255, (r1 + m) * 255))
-        go = int(min(255, (g1 + m) * 255))
-        bo = int(min(255, (b1 + m) * 255))
+        # Round half up like Math.round in the JavaScript version
+        ro = min(255, int((r1 + m) * 255 + 0.5))
+        go = min(255, int((g1 + m) * 255 + 0.5))
+        bo = min(255, int((b1 + m) * 255 + 0.5))
         return f"#{ro:02X}{go:02X}{bo:02X}"
 
     def _is_struct_type(self, port_type: str) -> bool:
@@ -2580,7 +2581,7 @@ class NetworkSVGRenderer:
             icon_content = f'''
       <text x="{icon_x + (icon_w - self._icon_letter_width(icon_letter, 10)) / 2:.2f}" y="{center_y + 4}"
             font-family="{self.FONT_FAMILY}" font-size="10" font-weight="bold"
-            fill="#000000">{icon_letter}</text>'''
+            fill="#000000" data-theme="fixed">{icon_letter}</text>'''
 
         # Type name text position (after icon)
         text_x = icon_x + icon_w + gap_icon_text
@@ -2639,7 +2640,7 @@ class NetworkSVGRenderer:
         return (f'      <path class="mapping-bar" d="M {i} {top:.1f} L {right:.2f} {top:.1f}'
                 f' L {right:.2f} {bottom - r:.2f} A {r} {r} 0 0 1 {right - r:.2f} {bottom:.2f}'
                 f' L {i + r} {bottom:.2f} A {r} {r} 0 0 1 {i} {bottom - r:.2f} Z"'
-                f' fill="{inst.mapping_color}"/>')
+                f' fill="{inst.mapping_color}" data-theme="fixed"/>')
 
     def _render_lock(self, inst: FBInstance) -> str:
         """Lock left of the instance name: the FB belongs to the resource type."""
@@ -3102,7 +3103,8 @@ def convert_network_to_svg(xml_source, output_path: str = None,
                            show_shadow: bool = True,
                            show_grid: bool = False,
                            settings: BlockSizeSettings = None,
-                           embed_font: bool = False) -> str:
+                           embed_font: bool = False,
+                           theme: str = "light") -> str:
     """Convert an IEC 61499 network XML to SVG.
 
     Args:
@@ -3112,6 +3114,7 @@ def convert_network_to_svg(xml_source, output_path: str = None,
         show_shadow: Enable drop shadow
         settings: Block size settings (default: load from block_size_settings.ini)
         embed_font: Write the bundled TGL fonts into the SVG
+        theme: "light", "dark" or "auto" (follows the viewer)
 
     Returns:
         SVG string
@@ -3139,6 +3142,9 @@ def convert_network_to_svg(xml_source, output_path: str = None,
     svg = render_network_model(model, TypeResolver(type_lib_paths), settings, show_shadow, show_grid)
     if embed_font:
         svg = embed_fonts(svg)
+    if theme != "light":
+        from iec61499_theme import apply_theme
+        svg = apply_theme(svg, theme)
 
     # Write output
     if output_path:
@@ -3155,7 +3161,8 @@ def convert_batch(input_dir: str, output_dir: str,
                   show_grid: bool = False,
                   recursive: bool = True,
                   settings: BlockSizeSettings = None,
-                  embed_font: bool = False) -> int:
+                  embed_font: bool = False,
+                  theme: str = "light") -> int:
     """Batch convert all network files in a directory."""
     input_path = Path(input_dir)
     output_path = Path(output_dir)
@@ -3187,7 +3194,8 @@ def convert_batch(input_dir: str, output_dir: str,
                                       show_shadow=show_shadow,
                                       show_grid=show_grid,
                                       settings=settings,
-                                      embed_font=embed_font)
+                                      embed_font=embed_font,
+                                      theme=theme)
                 count += 1
             except Exception as e:
                 print(f"Error converting {f}: {e}", file=sys.stderr)
@@ -3225,6 +3233,8 @@ def main():
                              "Defaults to --font when only that is given.")
     parser.add_argument("--font-size", type=int, metavar="PX",
                         help="Font size in pixels (default: 12)")
+    parser.add_argument("--theme", choices=["light", "dark", "auto"], default="light",
+                        help="light (default), dark, or auto: one SVG that follows the viewer's setting")
     parser.add_argument("--embed-font", action="store_true",
                         help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
                              "so that it looks right without installed fonts")
@@ -3262,7 +3272,8 @@ def main():
                             show_grid=show_grid,
                             recursive=not args.no_recursive,
                             settings=settings,
-                            embed_font=args.embed_font)
+                            embed_font=args.embed_font,
+                            theme=args.theme)
         print(f"Converted {count} network files to {output_dir}")
     elif args.stdout:
         svg = convert_network_to_svg(str(input_path),
@@ -3270,7 +3281,8 @@ def main():
                                      show_shadow=show_shadow,
                                      show_grid=show_grid,
                                      settings=settings,
-                                     embed_font=args.embed_font)
+                                     embed_font=args.embed_font,
+                                     theme=args.theme)
         print(svg)
     else:
         output_path = args.output or str(input_path.with_suffix('.network.svg'))
@@ -3279,7 +3291,8 @@ def main():
                               show_shadow=show_shadow,
                               show_grid=show_grid,
                               settings=settings,
-                              embed_font=args.embed_font)
+                              embed_font=args.embed_font,
+                              theme=args.theme)
         print(f"Written to {output_path}")
 
 

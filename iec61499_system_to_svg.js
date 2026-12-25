@@ -376,11 +376,12 @@ class SystemConfigRenderer {
         this.shadow = options.showShadow !== false ? ' filter="url(#dropShadow)"' : "";
     }
 
-    _text(x, y, text, { anchor = "start", italic = false, bold = false } = {}) {
+    // Fixed text keeps its color in the dark theme because it stands on a color from the file.
+    _text(x, y, text, { anchor = "start", italic = false, bold = false, fixed = false } = {}) {
         const r = this.renderer;
         return `<text x="${x.toFixed(1)}" y="${(y + r.FONT_SIZE * 0.35).toFixed(1)}"`
             + ` font-family="${italic ? r.FONT_FAMILY_ITALIC : r.FONT_FAMILY}" font-size="${r.FONT_SIZE}"`
-            + `${bold ? ' font-weight="bold"' : ""} fill="#000000" text-anchor="${anchor}">${net._xmlEscape(text)}</text>`;
+            + `${bold ? ' font-weight="bold"' : ""} fill="#000000" text-anchor="${anchor}"${fixed ? ' data-theme="fixed"' : ""}>${net._xmlEscape(text)}</text>`;
     }
 
     _width(text, italic = false) {
@@ -399,8 +400,8 @@ class SystemConfigRenderer {
     // Render "name : type" starting at x.
     _nameAndType(x, y, name, typeName, bold) {
         const nameW = this._width(name), colonW = this._width(":");
-        return this._text(x, y, name, { bold }) + this._text(x + nameW + 5, y, ":")
-            + this._text(x + nameW + 10 + colonW, y, typeName, { italic: true });
+        return this._text(x, y, name, { bold, fixed: true }) + this._text(x + nameW + 5, y, ":", { fixed: true })
+            + this._text(x + nameW + 10 + colonW, y, typeName, { italic: true, fixed: true });
     }
 
     _nameAndTypeWidth(name, typeName) {
@@ -411,7 +412,7 @@ class SystemConfigRenderer {
         const typeName = shortName(segment.typeName);
         const textX = x + (w - this._nameAndTypeWidth(segment.name, typeName)) / 2;
         return `    <g id="segment_${net._xmlEscape(segment.name)}"><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}"`
-            + ` height="${h.toFixed(1)}" rx="6" fill="${segment.color}"${this.shadow}/>`
+            + ` height="${h.toFixed(1)}" rx="6" fill="${segment.color}" data-theme="fixed"${this.shadow}/>`
             + `${this._nameAndType(textX, y + h / 2, segment.name, typeName, true)}</g>`;
     }
 
@@ -434,12 +435,12 @@ class SystemConfigRenderer {
     _renderDevice(device, ports, [x, y, w, h]) {
         const lh = this.LINE_HEIGHT;
         const line = at => `<line x1="${x.toFixed(1)}" y1="${(at + 0.5).toFixed(1)}" x2="${(x + w).toFixed(1)}" y2="${(at + 0.5).toFixed(1)}"`
-            + ` stroke="${darkerColor(device.color)}" stroke-width="1"/>`;
+            + ` stroke="${darkerColor(device.color)}" stroke-width="1" data-theme="fixed"/>`;
         const parts = [
             `    <g id="device_${net._xmlEscape(device.name)}">`,
             this._text(x + w / 2, y - lh / 2, device.name, { anchor: "middle", bold: true }),
-            `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${device.color}"${this.shadow}/>`,
-            this._text(x + w / 2, y + lh / 2, shortName(device.typeName), { anchor: "middle", italic: true })
+            `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${device.color}" data-theme="fixed"${this.shadow}/>`,
+            this._text(x + w / 2, y + lh / 2, shortName(device.typeName), { anchor: "middle", italic: true, fixed: true })
         ];
         let cur = y + lh + 10;
         parts.push(line(cur));
@@ -447,8 +448,8 @@ class SystemConfigRenderer {
         for (const port of ports) {
             const mid = cur + lh / 2;
             parts.push(`<polygon points="${x.toFixed(1)},${(mid - 5).toFixed(1)} ${(x + 5).toFixed(1)},${mid.toFixed(1)} ${x.toFixed(1)},${(mid + 5).toFixed(1)}"`
-                + ` fill="${this.renderer._getPortColor(port.portType)}"/>`);
-            parts.push(this._text(x + 6, mid, port.name));
+                + ` fill="${this.renderer._getPortColor(port.portType)}" data-theme="fixed"/>`);
+            parts.push(this._text(x + 6, mid, port.name, { fixed: true }));
             const value = this._paramText(device, port);
             if (value) parts.push(this._text(x - 3, mid, value, { anchor: "end" }));
             cur += lh;
@@ -487,7 +488,7 @@ class SystemConfigRenderer {
                 ys.push(py);
             }
             links.push(`    <polyline class="link" points="${points.map(p => p.map(v => v.toFixed(1)).join(",")).join(" ")}" fill="none"`
-                + ` stroke="${colors.get(segmentName)}" stroke-width="3"/>`);
+                + ` stroke="${colors.get(segmentName)}" stroke-width="3" data-theme="fixed"/>`);
         }
         const segments = system.segments.map(s => this._renderSegment(s, segmentBoxes.get(s.name)));
         for (const [x, y, w, h] of [...segmentBoxes.values(), ...deviceBoxes.values()]) {
@@ -566,14 +567,14 @@ function main(argv) {
     const fs = require('fs');
     const path = require('path');
     const usage = 'Usage: node iec61499_system_to_svg.js input.sys [-o dir|file.svg] [--view app|resource|sysconf|all]'
-        + ' [--name NAME] [--type-lib path] [--stdout] [--no-shadow] [--grid] [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font] [--version]';
+        + ' [--name NAME] [--type-lib path] [--stdout] [--no-shadow] [--grid] [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font] [--theme light|dark|auto] [--version]';
     if (argv.includes('--version')) {
         console.log(`iec61499_system_to_svg.js ${net.VERSION}`);
         return;
     }
-    const args = { typeLibs: [], view: "all", name: null, output: null, showShadow: true, showGrid: false };
+    const args = { typeLibs: [], view: "all", name: null, output: null, showShadow: true, showGrid: false, theme: "light" };
     const takeValue = { "-o": "output", "--output": "output", "--view": "view", "--name": "name", "--settings": "settings",
-        "--font": "font", "--font-italic": "fontItalic", "--font-size": "fontSize" };
+        "--font": "font", "--font-italic": "fontItalic", "--font-size": "fontSize", "--theme": "theme" };
     for (let i = 0; i < argv.length; i++) {
         if ((argv[i] in takeValue || argv[i] === "--type-lib") && i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`);
         if (argv[i] in takeValue) args[takeValue[argv[i]]] = argv[++i];
@@ -603,6 +604,8 @@ function main(argv) {
     const xmlText = fs.readFileSync(args.input, 'utf-8');
     const views = convertSystemToSvgs(xmlText, { ...args, ...library, settings });
     if (args.embedFont) views.forEach(view => { view.svg = net.embedFonts(view.svg); });
+    const { applyTheme } = require('./iec61499_theme.js');
+    views.forEach(view => { view.svg = applyTheme(view.svg, args.theme); });
 
     const singleFile = args.output && args.output.toLowerCase().endsWith(".svg");
     if ((args.stdout || singleFile) && views.length !== 1) {

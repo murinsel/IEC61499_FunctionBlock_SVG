@@ -100,6 +100,10 @@ Network layout uses canvas→pixel scale (default 0.05), 20-unit grid snap, auto
   canvas the layout computed for it. Raqm would give subpixel advances directly but is
   frequently absent from Pillow builds. The JS converters measure via Canvas `measureText`,
   which is already subpixel — they need no equivalent workaround.
+- `--theme` runs on the finished SVG, after `--embed-font` (`apply_theme()` in `iec61499_theme.py`,
+  `applyTheme()` in `.js`). The table `DARK` maps every light color to a dark one, so **a new color
+  in a renderer needs an entry there**. Elements whose color must not change (colors from the file,
+  text on them, icon letters) carry `data-theme="fixed"`. `tests/test_theme.py` finds missing entries.
 - `--embed-font` runs on the finished SVG (`embed_fonts()` / `embedFonts()`): it adds the bundled
   TGL files as data URLs after `local(...)`. The single FB converter has its own copy because it
   names the family `TGL`. Safari never finds TGL through `local(...)`, even if it is installed.

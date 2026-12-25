@@ -11,7 +11,7 @@
  *   const svg = convertNetworkToSvg(xmlString, options);
  */
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 // ===========================================================================
 // Block Size Settings (4diac IDE defaults)
@@ -2090,7 +2090,7 @@ class NetworkSVGRenderer {
             iconContent = `
       <text x="${(iconX + (iconW - this._iconLetterWidth(iconLetter, 10)) / 2).toFixed(2)}" y="${centerY + 4}"
             font-family="${this.FONT_FAMILY}" font-size="10" font-weight="bold"
-            fill="#000000">${iconLetter}</text>`;
+            fill="#000000" data-theme="fixed">${iconLetter}</text>`;
         }
 
         // Type name text position (after icon)
@@ -2126,7 +2126,7 @@ class NetworkSVGRenderer {
         return `      <path class="mapping-bar" d="M ${i} ${top.toFixed(1)} L ${right.toFixed(2)} ${top.toFixed(1)}`
             + ` L ${right.toFixed(2)} ${(bottom - r).toFixed(2)} A ${r} ${r} 0 0 1 ${(right - r).toFixed(2)} ${bottom.toFixed(2)}`
             + ` L ${i + r} ${bottom.toFixed(2)} A ${r} ${r} 0 0 1 ${i} ${(bottom - r).toFixed(2)} Z"`
-            + ` fill="${inst.mappingColor}"/>`;
+            + ` fill="${inst.mappingColor}" data-theme="fixed"/>`;
     }
 
     // Lock left of the instance name: the FB belongs to the resource type.
@@ -2571,7 +2571,7 @@ if (typeof module !== 'undefined' && module.exports) {
         }
         if (args.length === 0) {
             console.log('Usage: node iec61499_network_to_svg.js input.fbt [-o output.svg] [--type-lib path] [--no-shadow] [--grid]');
-            console.log('                                          [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font]');
+            console.log('                                          [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font] [--theme light|dark|auto]');
             console.log('  --font/--font-italic take a CSS font-family stack, e.g. "Menlo, Consolas, monospace"');
             process.exit(1);
         }
@@ -2580,12 +2580,13 @@ if (typeof module !== 'undefined' && module.exports) {
         let outputFile = null;
         let typeLibPaths = [];
         let settingsPath = null;
-        const options = { showShadow: true };
+        const options = { showShadow: true, theme: 'light' };
 
         for (let i = 1; i < args.length; i++) {
             if (args[i] === '-o' && args[i + 1]) outputFile = args[++i];
             else if (args[i] === '--type-lib' && args[i + 1]) typeLibPaths.push(args[++i]);
             else if (args[i] === '--no-shadow') options.showShadow = false;
+            else if (args[i] === '--theme') options.theme = args[++i];
             else if (args[i] === '--embed-font') options.embedFont = true;
             else if (args[i] === '--grid') options.showGrid = true;
             else if (args[i] === '--settings' && args[i + 1]) settingsPath = args[++i];
@@ -2629,6 +2630,7 @@ if (typeof module !== 'undefined' && module.exports) {
             options.settings = settings;
             let svg = convertNetworkToSvg(xmlContent, options);
             if (options.embedFont) svg = embedFonts(svg);
+            if (options.theme !== 'light') svg = require('./iec61499_theme.js').applyTheme(svg, options.theme);
             fs.writeFileSync(outputFile, svg, 'utf-8');
             console.log(`SVG written to: ${outputFile}`);
         } catch (error) {
