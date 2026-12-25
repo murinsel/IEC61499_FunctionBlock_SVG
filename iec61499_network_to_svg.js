@@ -1152,7 +1152,7 @@ class NetworkLayoutEngine {
 
         const labelAbove = this.INSTANCE_LABEL_HEIGHT + 4; // label height + padding
         for (const inst of model.instances) {
-            allX.push(inst.renderX, inst.renderX + inst.blockWidth);
+            allX.push(...this._instanceXExtent(inst));
             allY.push(inst.renderY - labelAbove, inst.renderY + inst.blockHeight);
         }
 
@@ -1266,6 +1266,27 @@ class NetworkLayoutEngine {
         });
     }
 
+    // Horizontal extent [left, right] of an instance including what is
+    // drawn outside the block body: the centered instance name (may be
+    // wider than the block) and the parameter value labels drawn
+    // right-aligned to the left of the input pins.
+    _instanceXExtent(inst) {
+        const nameOverhang = (inst.figureWidth - inst.blockWidth) / 2;
+        let left = inst.renderX - nameOverhang;
+        const right = inst.renderX + inst.blockWidth + nameOverhang;
+        const inputTypes = {};
+        for (const p of inst.eventInputs) inputTypes[p.name] = "Event";
+        for (const p of inst.dataInputs) inputTypes[p.name] = p.portType;
+        for (const [paramName, paramValue] of Object.entries(inst.parameters || {})) {
+            if (paramName.startsWith("__") || !(paramName in inputTypes) || !paramValue) continue;
+            let displayValue = _formatParameterValue(paramValue, inputTypes[paramName]);
+            displayValue = _truncateLabel(displayValue, this.settings.maxValueLabelSize);
+            // Matches _renderParameterLabels: text-anchor="end" at x=-3
+            left = Math.min(left, inst.renderX - 3 - this._measureText(displayValue));
+        }
+        return [left, right];
+    }
+
     // Shorten the header text so that it stays inside the frame.
     fitHeaderText(model) {
         const available = model.headerRect.w - 10;
@@ -1298,17 +1319,7 @@ class NetworkLayoutEngine {
 
         if (systemView) {
             for (const inst of model.instances) {
-                const center = inst.renderX + inst.blockWidth / 2;
-                xs.push(center - inst.figureWidth / 2, center + inst.figureWidth / 2);
-                const types = {};
-                for (const p of inst.dataInputs) types[p.name] = p.portType;
-                for (const p of inst.eventInputs) types[p.name] = "Event";
-                for (const [name, value] of Object.entries(inst.parameters)) {
-                    if (name in types) {
-                        const text = _truncateLabel(_formatParameterValue(value, types[name]), this.settings.maxValueLabelSize);
-                        xs.push(inst.renderX - 3 - this._measureText(text));
-                    }
-                }
+                xs.push(...this._instanceXExtent(inst));
                 for (const name of Object.keys(inst.portLinks)) {
                     if (name in inst.portPositions) {
                         const px = inst.portPositions[name][0];
@@ -1352,7 +1363,7 @@ class NetworkLayoutEngine {
         const allY = [];
 
         for (const inst of model.instances) {
-            allX.push(inst.renderX, inst.renderX + inst.blockWidth);
+            allX.push(...this._instanceXExtent(inst));
             allY.push(inst.renderY - 20, inst.renderY + inst.blockHeight);
         }
 
