@@ -69,6 +69,15 @@ class PythonConverter:
         return {(v.view, v.name): v.svg for v in views}
 
 
+    def ecc(self, xml: str, **options) -> str:
+        import iec61499_ecc_to_svg as ecc
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            svg = ecc.convert_ecc_to_svg(xml, net.BlockSizeSettings(), **options)
+        self.warnings = err.getvalue()
+        return svg
+
+
 @unittest.skipUnless(JS_AVAILABLE, "needs node and jsdom")
 class JsConverter:
     language = "js"
@@ -85,6 +94,9 @@ class JsConverter:
 
     def system(self, xml: str, lib: Path = LIB, **options) -> dict:
         return {(v["view"], v["name"]): v["svg"] for v in self._run("system", xml, lib, **options)}
+
+    def ecc(self, xml: str, show_shadow: bool = True) -> str:
+        return self._run("ecc", xml, None, showShadow=show_shadow)
 
 
 def by_class(svg: str, name: str) -> list:
