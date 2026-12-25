@@ -11,7 +11,7 @@
  *   const svg = convertFbtToSvg(xmlString, options);
  */
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 // Advance widths of the type icon letters in TGL 0-17, in em. The letters are
 // placed by their left edge because macOS shifts text-anchor="middle" by 1px.
