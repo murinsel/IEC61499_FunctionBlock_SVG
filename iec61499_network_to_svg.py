@@ -1568,8 +1568,9 @@ class NetworkLayoutEngine:
         network_h = content_bottom - content_top + 2 * border_pad_v + HEADER_HEIGHT  # include header + padding
 
         # The comment lines (drawn bold) must fit into the header; widen the network
-        # area instead of letting the text be clipped by the viewBox.
-        if comment_lines:
+        # area instead of letting the text be clipped by the viewBox. System views
+        # shorten the text instead (fit_header_text).
+        if comment_lines and model.root_type not in self.SYSTEM_VIEWS:
             comment_w = max(self._measure_text(line, bold=True) for line in comment_lines) + 10
             MIN_NETWORK_WIDTH = max(MIN_NETWORK_WIDTH, comment_w - input_sw - output_sw)
 
@@ -1658,11 +1659,13 @@ class NetworkLayoutEngine:
     def fit_header_text(self, model: NetworkModel):
         """Shorten the header text so that it stays inside the frame."""
         available = model.header_rect[2] - 10
-        text = model.comment
-        while text and self._measure_text(text) * 1.1 > available:  # 1.1: bold
-            text = text[:-1]
-        if text != model.comment:
-            model.comment = text[:-1] + "…"
+        lines = []
+        for line in _comment_lines(model.comment):
+            text = line
+            while text and self._measure_text(text, bold=True) > available:
+                text = text[:-1]
+            lines.append(line if text == line else text[:-1] + "…")
+        model.comment = "\n".join(lines)
 
     def _fit_border_to_content(self, model: NetworkModel):
         """Extend the frame where connections or labels would cross it.
@@ -2408,7 +2411,8 @@ class NetworkSVGRenderer:
         x = inst.render_x
         y = inst.render_y
 
-        parts.append(f'    <g id="fb_{inst.name.replace('/', '.')}" transform="translate({x:.1f}, {y:.1f})">')
+        element_id = inst.name.replace("/", ".")
+        parts.append(f'    <g id="fb_{element_id}" transform="translate({x:.1f}, {y:.1f})">')
 
         # Block outline
         parts.append(self._render_block_outline(inst))

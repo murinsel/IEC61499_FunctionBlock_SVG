@@ -13,7 +13,7 @@
 const isNode = typeof module !== 'undefined' && module.exports;
 const net = isNode ? require('./iec61499_network_to_svg.js') : {
     BlockSizeSettings, FBInstance, NetworkLayoutEngine, NetworkModel, NetworkParser, NetworkSVGRenderer,
-    Port, TypeResolver, _formatParameterValue, _truncateLabel, _xmlEscape, loadBlockSizeSettings, renderNetworkModel
+    Port, TypeResolver, _formatParameterValue, _commentLines, _truncateLabel, _xmlEscape, loadBlockSizeSettings, renderNetworkModel
 };
 
 const DEFAULT_COLOR = "#A0A0A0";
@@ -502,7 +502,7 @@ class SystemConfigRenderer {
         const model = new net.NetworkModel();
         model.name = system.name;
         model.rootType = "SystemConfiguration";
-        model.comment = title(system.name, system.comment);
+        model.comment = net._commentLines(title(system.name, system.comment)).join(" ");
         model.extraSvg = ['  <g id="system_configuration">', ...links, ...segments, ...body, "  </g>"].join("\n");
         const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
         const w = Math.max(right - left + 2 * this.CLEARANCE, this.MIN_WIDTH);

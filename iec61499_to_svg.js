@@ -15,7 +15,7 @@ const VERSION = "1.0.1";
 
 // Advance widths of the type icon letters in TGL 0-17, in em. The letters are
 // placed by their left edge because macOS shifts text-anchor="middle" by 1px.
-const ICON_LETTER_WIDTHS = {A: 0.610, B: 0.603, C: 0.579, S: 0.610, Si: 0.808};
+const ICON_LETTER_WIDTHS = {A: 0.610, B: 0.603, C: 0.579, F: 0.603, S: 0.610, Si: 0.808};
 
 // Port class
 class Port {
@@ -41,6 +41,11 @@ class FunctionBlock {
         this.plugs = [];
         this.sockets = [];
     }
+}
+
+// Escape free text for embedding in SVG/XML.
+function _xmlEscape(text) {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 // Parser for IEC 61499 XML
@@ -729,7 +734,7 @@ class SVGRenderer {
         return `
     <polygon points="${triPoints}" fill="${this.EVENT_PORT_COLOR}"/>
     <text x="${textX}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">${port.name}</text>`;
+          fill="#000000" dominant-baseline="middle">${_xmlEscape(port.name)}</text>`;
     }
 
     _renderEventOutputPort(port, y) {
@@ -746,7 +751,7 @@ class SVGRenderer {
         return `
     <polygon points="${triPoints}" fill="${this.EVENT_PORT_COLOR}"/>
     <text x="${textX}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">${port.name}</text>`;
+          fill="#000000" text-anchor="end" dominant-baseline="middle">${_xmlEscape(port.name)}</text>`;
     }
 
     _miniFbPath(x, y, w, h) {
@@ -804,7 +809,7 @@ class SVGRenderer {
             versionText = `
     <text x="${this.blockWidth / 2}" y="${centerY + 20}"
           font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE - 2}"
-          fill="#666666" text-anchor="middle">${fb.version}</text>`;
+          fill="#666666" text-anchor="middle">${_xmlEscape(fb.version)}</text>`;
         }
 
         const iconW = 18;
@@ -890,7 +895,7 @@ class SVGRenderer {
     <!-- Block Name -->
     <text x="${textX}" y="${centerY + 5}"
           font-family="${this.FONT_FAMILY_ITALIC}" font-size="${this.FONT_SIZE}"
-          fill="#000000" font-style="italic">${fb.name}</text>
+          fill="#000000" font-style="italic">${_xmlEscape(fb.name)}</text>
     ${versionText}`;
     }
 
@@ -933,7 +938,7 @@ class SVGRenderer {
         return `
     <polygon points="${triPoints}" fill="${fillColor}"/>
     <text x="${textX}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">${port.name}</text>`;
+          fill="#000000" dominant-baseline="middle">${_xmlEscape(port.name)}</text>`;
     }
 
     _renderDataOutputPort(port, y) {
@@ -951,7 +956,7 @@ class SVGRenderer {
         return `
     <polygon points="${triPoints}" fill="${fillColor}"/>
     <text x="${textX}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">${port.name}</text>`;
+          fill="#000000" text-anchor="end" dominant-baseline="middle">${_xmlEscape(port.name)}</text>`;
     }
 
     _renderAdapterPorts(fb) {
@@ -1015,7 +1020,7 @@ class SVGRenderer {
         return `
     <path d="${pathD}" fill="none" stroke="${adapterColor}" stroke-width="1"/>
     <text x="${textX}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">${port.name}</text>`;
+          fill="#000000" dominant-baseline="middle">${_xmlEscape(port.name)}</text>`;
     }
 
     _renderPlugPort(port, y) {
@@ -1051,7 +1056,7 @@ class SVGRenderer {
         return `
     <path d="${pathD}" fill="${adapterColor}"/>
     <text x="${textX}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">${port.name}</text>`;
+          fill="#000000" text-anchor="end" dominant-baseline="middle">${_xmlEscape(port.name)}</text>`;
     }
 
     _renderAssociationLines(fb) {
@@ -1213,7 +1218,7 @@ class SVGRenderer {
             if (this.showTypes || (this.showComments && port.comment)) {
                 const labelParts = [];
                 if (this.showComments && port.comment) {
-                    labelParts.push(port.comment);
+                    labelParts.push(_xmlEscape(port.comment));
                 }
                 if (this.showTypes) {
                     if (labelParts.length > 0) labelParts.push(" – ");
@@ -1237,7 +1242,7 @@ class SVGRenderer {
                 }
                 if (this.showComments && port.comment) {
                     if (labelParts.length > 0) labelParts.push(" – ");
-                    labelParts.push(port.comment);
+                    labelParts.push(_xmlEscape(port.comment));
                 }
                 const labelText = labelParts.join("");
                 parts.push(`
@@ -1253,11 +1258,11 @@ class SVGRenderer {
             if (this.showTypes || (this.showComments && port.comment)) {
                 const labelParts = [];
                 if (this.showComments && port.comment) {
-                    labelParts.push(port.comment);
+                    labelParts.push(_xmlEscape(port.comment));
                 }
                 if (this.showTypes) {
                     if (labelParts.length > 0) labelParts.push(" – ");
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${port.portType}</tspan>`);
+                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${_xmlEscape(port.portType)}</tspan>`);
                 }
                 const labelText = labelParts.join("");
                 parts.push(`
@@ -1273,11 +1278,11 @@ class SVGRenderer {
             if (this.showTypes || (this.showComments && port.comment)) {
                 const labelParts = [];
                 if (this.showTypes) {
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${port.portType}</tspan>`);
+                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${_xmlEscape(port.portType)}</tspan>`);
                 }
                 if (this.showComments && port.comment) {
                     if (labelParts.length > 0) labelParts.push(" – ");
-                    labelParts.push(port.comment);
+                    labelParts.push(_xmlEscape(port.comment));
                 }
                 const labelText = labelParts.join("");
                 parts.push(`
@@ -1293,14 +1298,14 @@ class SVGRenderer {
             if (this.showTypes || (this.showComments && port.comment)) {
                 const labelParts = [];
                 if (this.showComments && port.comment) {
-                    labelParts.push(port.comment);
+                    labelParts.push(_xmlEscape(port.comment));
                 }
                 if (this.showTypes) {
                     if (labelParts.length > 0) labelParts.push(" – ");
                     const shortType = port.portType.includes("::")
                         ? port.portType.split("::").pop()
                         : port.portType;
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${shortType}</tspan>`);
+                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${_xmlEscape(shortType)}</tspan>`);
                 }
                 const labelText = labelParts.join("");
                 parts.push(`
@@ -1319,11 +1324,11 @@ class SVGRenderer {
                     const shortType = port.portType.includes("::")
                         ? port.portType.split("::").pop()
                         : port.portType;
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${shortType}</tspan>`);
+                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${_xmlEscape(shortType)}</tspan>`);
                 }
                 if (this.showComments && port.comment) {
                     if (labelParts.length > 0) labelParts.push(" – ");
-                    labelParts.push(port.comment);
+                    labelParts.push(_xmlEscape(port.comment));
                 }
                 const labelText = labelParts.join("");
                 parts.push(`

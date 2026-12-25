@@ -1218,8 +1218,9 @@ class NetworkLayoutEngine {
         const networkH = contentBottom - contentTop + 2 * borderPadV + HEADER_HEIGHT;
 
         // The comment lines (drawn bold) must fit into the header; widen the network
-        // area instead of letting the text be clipped by the viewBox.
-        if (commentLines.length) {
+        // area instead of letting the text be clipped by the viewBox. System views
+        // shorten the text instead (fitHeaderText).
+        if (commentLines.length && !this.SYSTEM_VIEWS.includes(model.rootType)) {
             const commentW = Math.max(...commentLines.map(line => this._measureText(line, false, true))) + 10;
             MIN_NETWORK_WIDTH = Math.max(MIN_NETWORK_WIDTH, commentW - inputSW - outputSW);
         }
@@ -1319,9 +1320,11 @@ class NetworkLayoutEngine {
     // Shorten the header text so that it stays inside the frame.
     fitHeaderText(model) {
         const available = model.headerRect.w - 10;
-        let text = model.comment;
-        while (text && this._measureText(text) * 1.1 > available) text = text.slice(0, -1);  // 1.1: bold
-        if (text !== model.comment) model.comment = text.slice(0, -1) + "\u2026";
+        model.comment = _commentLines(model.comment).map(line => {
+            let text = line;
+            while (text && this._measureText(text, false, true) > available) text = text.slice(0, -1);
+            return text === line ? line : text.slice(0, -1) + "\u2026";
+        }).join("\n");
     }
 
     // Extend the frame where connections or labels would cross it. Nothing is
@@ -2255,7 +2258,7 @@ class NetworkSVGRenderer {
         const triPts = `${triX},${triY - th/2} ${triX + tw},${triY} ${triX},${triY + th/2}`;
         const textX = triX + tw + 1;
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _truncateLabel(port.name, this.settings.maxPinLabelSize);
+        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
         return `      <polygon points="${triPts}" fill="${color}"/>
       <text x="${textX}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000">${displayName}</text>`;
@@ -2267,7 +2270,7 @@ class NetworkSVGRenderer {
         const triX = blockWidth - tw;  // tip at right FB border
         const triPts = `${triX},${triY - th/2} ${triX + tw},${triY} ${triX},${triY + th/2}`;
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _truncateLabel(port.name, this.settings.maxPinLabelSize);
+        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
         return `      <polygon points="${triPts}" fill="${color}"/>
       <text x="${triX - 1}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000" text-anchor="end">${displayName}</text>`;
@@ -2282,7 +2285,7 @@ class NetworkSVGRenderer {
         const pathD = `M ${rx} ${ry} L ${ns} ${ry} L ${ns} ${ry + nd} L ${ns + nw} ${ry + nd} L ${ns + nw} ${ry} L ${rx + rw} ${ry} L ${rx + rw} ${ry + rh} L ${ns + nw} ${ry + rh} L ${ns + nw} ${ry + rh - nd} L ${ns} ${ry + rh - nd} L ${ns} ${ry + rh} L ${rx} ${ry + rh} Z`;
 
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _truncateLabel(port.name, this.settings.maxPinLabelSize);
+        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
         return `      <path d="${pathD}" fill="none" stroke="${this.ADAPTER_PORT_COLOR}" stroke-width="1"/>
       <text x="${rx + rw + 3}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000">${displayName}</text>`;
@@ -2297,7 +2300,7 @@ class NetworkSVGRenderer {
         const pathD = `M ${rx} ${ry} L ${ns} ${ry} L ${ns} ${ry + nd} L ${ns + nw} ${ry + nd} L ${ns + nw} ${ry} L ${rx + rw} ${ry} L ${rx + rw} ${ry + rh} L ${ns + nw} ${ry + rh} L ${ns + nw} ${ry + rh - nd} L ${ns} ${ry + rh - nd} L ${ns} ${ry + rh} L ${rx} ${ry + rh} Z`;
 
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _truncateLabel(port.name, this.settings.maxPinLabelSize);
+        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
         return `      <path d="${pathD}" fill="${this.ADAPTER_PORT_COLOR}"/>
       <text x="${rx - 3}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000" text-anchor="end">${displayName}</text>`;
@@ -2362,7 +2365,7 @@ class NetworkSVGRenderer {
 
         const tw = this.TRIANGLE_WIDTH, th = this.TRIANGLE_HEIGHT;
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _truncateLabel(ip.name, this.settings.maxInterfaceBarSize);
+        const displayName = _xmlEscape(_truncateLabel(ip.name, this.settings.maxInterfaceBarSize));
 
         // Adapter ports use socket/plug symbols
         if (ip.category === "adapter") {
@@ -2527,7 +2530,7 @@ if (typeof module !== 'undefined' && module.exports) {
         convertNetworkToSvg,
         NetworkParser, TypeResolver, NetworkLayoutEngine, ConnectionRouter, NetworkSVGRenderer,
         NetworkModel, FBInstance, Connection, InterfacePort, Port,
-        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _formatParameterValue, _xmlEscape,
+        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _formatParameterValue, _xmlEscape, _commentLines,
         renderNetworkModel, loadTypeLibraryFromDisk, VERSION
     };
 

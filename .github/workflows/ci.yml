@@ -32,6 +32,7 @@ jobs:
         run: |
           python -m py_compile iec61499_to_svg.py
           python -m py_compile iec61499_network_to_svg.py
+          python -m py_compile iec61499_system_to_svg.py
       - name: Render fixtures
         run: |
           python iec61499_to_svg.py tests/fixtures/ExampleFB.fbt -o /tmp/py_ExampleFB.svg
@@ -69,6 +70,7 @@ jobs:
         run: |
           node --check iec61499_to_svg.js
           node --check iec61499_network_to_svg.js
+          node --check iec61499_system_to_svg.js
       - name: Render fixtures
         run: |
           node iec61499_to_svg.js tests/fixtures/ExampleFB.fbt -o /tmp/js_ExampleFB.svg
@@ -78,6 +80,31 @@ jobs:
         with:
           name: js-svgs
           path: /tmp/js_*.svg
+
+  tests:
+    name: Unit tests (Python and JavaScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install Pillow
+      - run: npm install --no-save jsdom@26.1.0  # kept in sync with the javascript job's pin
+      - name: Make sure the JavaScript tests are not skipped
+        run: node -e "require('jsdom')"
+      - run: python -m unittest discover -s tests -v
+      - run: python tests/check_multiline_comment.py
+      - name: Labels stay inside the viewBox
+        run: |
+          python iec61499_network_to_svg.py tests/fixtures/ParamLabelAtLeftEdge.fbt -o /tmp/labels_py.svg
+          node iec61499_network_to_svg.js tests/fixtures/ParamLabelAtLeftEdge.fbt -o /tmp/labels_js.svg
+          python tests/check_viewbox.py /tmp/labels_py.svg /tmp/labels_js.svg
 
   eslint:
     name: JavaScript style (ESLint)

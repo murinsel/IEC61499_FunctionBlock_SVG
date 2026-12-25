@@ -26,7 +26,7 @@ except ImportError:
 
 # Advance widths of the type icon letters in TGL 0-17, in em. The letters are
 # placed by their left edge because macOS shifts text-anchor="middle" by 1px.
-ICON_LETTER_WIDTHS = {"A": 0.610, "B": 0.603, "C": 0.579, "S": 0.610, "Si": 0.808}
+ICON_LETTER_WIDTHS = {"A": 0.610, "B": 0.603, "C": 0.579, "F": 0.603, "S": 0.610, "Si": 0.808}
 
 
 # ---------------------------------------------------------------------------
