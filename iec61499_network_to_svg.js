@@ -119,6 +119,23 @@ function _formatParameterValue(value, portType) {
     return value;
 }
 
+// Split Instance.Port or Instance.Port.Field into [instance, port path]; an interface port stays alone.
+function _splitEndpoint(endpoint) {
+    const dot = endpoint.indexOf(".");
+    return dot < 0 ? [endpoint] : [endpoint.slice(0, dot), endpoint.slice(dot + 1)];
+}
+
+// Add a port for every level of a struct field path, below the port or field it belongs to.
+function _insertFieldPorts(ports, path) {
+    const levels = path.split(".");
+    for (let depth = 1; depth <= levels.length; depth++) {
+        const name = levels.slice(0, depth).join("."), parent = levels.slice(0, depth - 1).join(".");
+        if (ports.some(p => p.name === name)) continue;
+        const last = parent ? ports.map(p => `${p.name}.`.startsWith(`${parent}.`)).lastIndexOf(true) : -1;
+        ports.splice(last < 0 ? ports.length : last + 1, 0, new Port(name));
+    }
+}
+
 function _xmlEscape(text) {
     return text
         .replace(/&/g, "&amp;")
@@ -513,11 +530,27 @@ class TypeResolver {
 
     resolve(model) {
         for (const inst of model.instances) {
-            if (inst.interfaceFixed) continue;
-            if (inst.isAdapter) {
-                this._resolveAdapterInstance(inst, model);
-            } else {
-                this._resolveInstance(inst, model);
+            if (!inst.interfaceFixed) {
+                if (inst.isAdapter) this._resolveAdapterInstance(inst, model);
+                else this._resolveInstance(inst, model);
+            }
+            this._addStructFields(inst, model);
+        }
+    }
+
+    // Give struct fields used by parameters and connections (Port.Field) their own ports, like the 4diac IDE.
+    _addStructFields(inst, model) {
+        for (const path of [...Object.keys(inst.parameters), ...Object.keys(inst.portLinks)]) {
+            if (!path.includes(".") || path.startsWith("__")) continue;
+            const base = path.split(".")[0];
+            const isOutput = inst.dataOutputs.some(p => p.name === base) && !inst.dataInputs.some(p => p.name === base);
+            _insertFieldPorts(isOutput ? inst.dataOutputs : inst.dataInputs, path);
+        }
+        for (const conn of model.connections) {
+            if (conn.connType !== "data") continue;
+            for (const [endpoint, ports] of [[conn.source, inst.dataOutputs], [conn.destination, inst.dataInputs]]) {
+                const [name, path] = _splitEndpoint(endpoint);
+                if (name === inst.name && path && path.includes(".")) _insertFieldPorts(ports, path);
             }
         }
     }
@@ -525,12 +558,12 @@ class TypeResolver {
     _resolveInstance(inst, model) {
         const iface = this._lookupType(inst.typeName);
         if (iface) {
-            inst.eventInputs = iface.eventInputs;
-            inst.eventOutputs = iface.eventOutputs;
-            inst.dataInputs = iface.dataInputs;
-            inst.dataOutputs = iface.dataOutputs;
-            inst.plugs = iface.plugs || [];
-            inst.sockets = iface.sockets || [];
+            inst.eventInputs = [...iface.eventInputs];
+            inst.eventOutputs = [...iface.eventOutputs];
+            inst.dataInputs = [...iface.dataInputs];
+            inst.dataOutputs = [...iface.dataOutputs];
+            inst.plugs = [...iface.plugs];
+            inst.sockets = [...iface.sockets];
             if (!inst.fbType) inst.fbType = iface.fbType || "BasicFB";
             // Supplement with connection-referenced ports not in type definition
             this._supplementFromConnections(inst, model);
@@ -543,15 +576,15 @@ class TypeResolver {
         const iface = this._lookupType(inst.typeName);
         if (iface) {
             if (inst.adapterKind === "plug") {
-                inst.eventInputs = iface.eventOutputs;
-                inst.eventOutputs = iface.eventInputs;
-                inst.dataInputs = iface.dataOutputs;
-                inst.dataOutputs = iface.dataInputs;
+                inst.eventInputs = [...iface.eventOutputs];
+                inst.eventOutputs = [...iface.eventInputs];
+                inst.dataInputs = [...iface.dataOutputs];
+                inst.dataOutputs = [...iface.dataInputs];
             } else {
-                inst.eventInputs = iface.eventInputs;
-                inst.eventOutputs = iface.eventOutputs;
-                inst.dataInputs = iface.dataInputs;
-                inst.dataOutputs = iface.dataOutputs;
+                inst.eventInputs = [...iface.eventInputs];
+                inst.eventOutputs = [...iface.eventOutputs];
+                inst.dataInputs = [...iface.dataInputs];
+                inst.dataOutputs = [...iface.dataOutputs];
             }
             inst.fbType = "Adapter";
             return;
@@ -696,17 +729,17 @@ class TypeResolver {
         const dataOutNames = [];
 
         for (const conn of model.connections) {
-            const srcParts = conn.source.split(".");
-            const dstParts = conn.destination.split(".");
+            const srcParts = _splitEndpoint(conn.source);
+            const dstParts = _splitEndpoint(conn.destination);
 
             if (srcParts.length === 2 && srcParts[0] === inst.name) {
-                const portName = srcParts[1];
+                const portName = srcParts[1].split(".")[0];
                 if (conn.connType === "event" && !eventOutNames.includes(portName)) eventOutNames.push(portName);
                 else if (conn.connType === "data" && !dataOutNames.includes(portName)) dataOutNames.push(portName);
             }
 
             if (dstParts.length === 2 && dstParts[0] === inst.name) {
-                const portName = dstParts[1];
+                const portName = dstParts[1].split(".")[0];
                 if (conn.connType === "event" && !eventInNames.includes(portName)) eventInNames.push(portName);
                 else if (conn.connType === "data" && !dataInNames.includes(portName)) dataInNames.push(portName);
             }
@@ -714,7 +747,7 @@ class TypeResolver {
 
         // Add parameter ports that aren't already in dataInNames
         for (const paramName of Object.keys(inst.parameters)) {
-            if (!paramName.startsWith("__") && !dataInNames.includes(paramName) && !eventInNames.includes(paramName)) {
+            if (!paramName.startsWith("__") && !paramName.includes(".") && !dataInNames.includes(paramName) && !eventInNames.includes(paramName)) {
                 dataInNames.push(paramName);
             }
         }
@@ -734,17 +767,17 @@ class TypeResolver {
         const connEI = [], connEO = [], connDI = [], connDO = [];
 
         for (const conn of model.connections) {
-            const srcParts = conn.source.split(".");
-            const dstParts = conn.destination.split(".");
+            const srcParts = _splitEndpoint(conn.source);
+            const dstParts = _splitEndpoint(conn.destination);
 
             if (srcParts.length === 2 && srcParts[0] === inst.name) {
-                const portName = srcParts[1];
+                const portName = srcParts[1].split(".")[0];
                 if (conn.connType === "event" && !connEO.includes(portName)) connEO.push(portName);
                 else if (conn.connType === "data" && !connDO.includes(portName)) connDO.push(portName);
             }
 
             if (dstParts.length === 2 && dstParts[0] === inst.name) {
-                const portName = dstParts[1];
+                const portName = dstParts[1].split(".")[0];
                 if (conn.connType === "event" && !connEI.includes(portName)) connEI.push(portName);
                 else if (conn.connType === "data" && !connDI.includes(portName)) connDI.push(portName);
             }
@@ -770,7 +803,7 @@ class TypeResolver {
         const existingDI = new Set(inst.dataInputs.map(p => p.name));
         const existingEI = new Set(inst.eventInputs.map(p => p.name));
         for (const paramName of Object.keys(inst.parameters)) {
-            if (!paramName.startsWith("__") && !existingDI.has(paramName) && !existingEI.has(paramName)) {
+            if (!paramName.startsWith("__") && !paramName.includes(".") && !existingDI.has(paramName) && !existingEI.has(paramName)) {
                 inst.dataInputs.push(new Port(paramName));
                 existingDI.add(paramName);
             }
@@ -1047,10 +1080,10 @@ class NetworkLayoutEngine {
         // Only consider connections whose turn point falls between sidebar and dest FB.
         let maxTurnOffset = 0;
         for (const conn of model.connections) {
-            const srcParts = conn.source.split(".");
+            const srcParts = _splitEndpoint(conn.source);
             if (srcParts.length === 1 && inputPortNames.has(srcParts[0]) && conn.dx1 !== 0) {
                 const dx1Px = conn.dx1 * this.SCALE;
-                const dstParts = conn.destination.split(".");
+                const dstParts = _splitEndpoint(conn.destination);
                 if (dstParts.length === 2) {
                     const dstInst = instanceMapTmp[dstParts[0]];
                     if (dstInst) {
@@ -1070,10 +1103,10 @@ class NetworkLayoutEngine {
         // past their destination FB.  Shift all instances right if needed.
         let maxOvershoot = 0;
         for (const conn of model.connections) {
-            const srcParts = conn.source.split(".");
+            const srcParts = _splitEndpoint(conn.source);
             if (srcParts.length === 1 && inputPortNames.has(srcParts[0]) && conn.dx1 !== 0) {
                 const dx1Px = conn.dx1 * this.SCALE;
-                const dstParts = conn.destination.split(".");
+                const dstParts = _splitEndpoint(conn.destination);
                 if (dstParts.length === 2) {
                     const dstInst = instanceMapTmp[dstParts[0]];
                     if (dstInst) {
@@ -1108,9 +1141,9 @@ class NetworkLayoutEngine {
         // rightmost FB edge.
         let maxRightTurnOffset = 0;
         for (const conn of model.connections) {
-            const dstParts = conn.destination.split(".");
+            const dstParts = _splitEndpoint(conn.destination);
             if (dstParts.length === 1 && outputPortNames.has(dstParts[0]) && conn.dx1 !== 0) {
-                const srcParts = conn.source.split(".");
+                const srcParts = _splitEndpoint(conn.source);
                 if (srcParts.length === 2) {
                     const srcInst = instanceMapTmp[srcParts[0]];
                     if (srcInst) {
@@ -1441,8 +1474,8 @@ class ConnectionRouter {
         const [x2, y2] = dstPos;
 
         // Check if source or destination is an interface port
-        const srcParts = conn.source.split(".");
-        const dstParts = conn.destination.split(".");
+        const srcParts = _splitEndpoint(conn.source);
+        const dstParts = _splitEndpoint(conn.destination);
         const srcIsIface = srcParts.length === 1 && interfaceMap[srcParts[0]];
         const dstIsIface = dstParts.length === 1 && interfaceMap[dstParts[0]];
 
@@ -1523,7 +1556,7 @@ class ConnectionRouter {
     }
 
     _resolveEndpoint(endpoint, instanceMap, interfaceMap) {
-        const parts = endpoint.split(".");
+        const parts = _splitEndpoint(endpoint);
         if (parts.length === 2) {
             const inst = instanceMap[parts[0]];
             if (inst && inst.portPositions[parts[1]]) return inst.portPositions[parts[1]];
@@ -1699,7 +1732,7 @@ class NetworkSVGRenderer {
     }
 
     _resolvePortType(endpoint, model, instanceMap) {
-        const parts = endpoint.split(".");
+        const parts = _splitEndpoint(endpoint);
         if (parts.length === 2) {
             const inst = instanceMap[parts[0]];
             if (inst) {
@@ -1915,8 +1948,8 @@ class NetworkSVGRenderer {
         let leftIdx = 0;
         let rightIdx = 0;
         for (const conn of model.connections) {
-            const srcParts = conn.source.split(".");
-            const dstParts = conn.destination.split(".");
+            const srcParts = _splitEndpoint(conn.source);
+            const dstParts = _splitEndpoint(conn.destination);
             if (srcParts.length === 1 && srcParts[0] in interfaceMap) {
                 conn._ifaceIndex = leftIdx;
                 leftIdx += 1;

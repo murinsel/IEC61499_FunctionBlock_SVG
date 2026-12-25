@@ -76,6 +76,11 @@ Input XML → Parser → Data Model → Type Resolver (network only) → Layout 
 ### Type resolution (network converter)
 TypeResolver indexes `.fbt/.sub/.adp` files by basename and namespace path (`::` separated). Resolution order: filesystem lookup → connection inference (creates ports from connection endpoints).
 
+Struct fields (`FB.Port.Field` in parameters and connections) become normal ports below the port they
+belong to, one per level, as in the 4diac IDE (`_add_struct_fields()` / `_addStructFields()`). Their type
+stays empty because `.dtp` files are not read. Always split endpoints with `_split_endpoint()` /
+`_splitEndpoint()`, never at every dot. The type cache is shared: copy its port lists before changing them.
+
 ## Key Constants
 
 Port colors match 4diac IDE: Event `#63B31F`, BOOL `#A3B08F`, Integer `#18519E`, Real `#DBB418`, String `#BD8663`, Bit `#82A3A9`, Adapter `#845DAF`, Other `#3366FF`.

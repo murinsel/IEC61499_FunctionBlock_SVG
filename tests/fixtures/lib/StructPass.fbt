@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FBType Name="StructPass" Comment="Block with structured data ports">
+  <InterfaceList>
+    <EventInputs><Event Name="REQ" Type="Event"/></EventInputs>
+    <EventOutputs><Event Name="CNF" Type="Event"/></EventOutputs>
+    <InputVars>
+      <VarDeclaration Name="IN" Type="Sample"/>
+      <VarDeclaration Name="K" Type="INT"/>
+    </InputVars>
+    <OutputVars>
+      <VarDeclaration Name="OUT" Type="Sample"/>
+      <VarDeclaration Name="OUT2" Type="Sample"/>
+    </OutputVars>
+  </InterfaceList>
+  <BasicFB/>
+</FBType>
