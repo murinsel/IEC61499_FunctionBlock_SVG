@@ -282,7 +282,7 @@ class EccRenderer {
         const text = list => list.map(([x, y]) => `${n(x)},${n(y)}`);
         const p = text(points);
         return `    <path class="transition" d="M${p[0]} C${p[1]} ${p[2]} ${p[3]} C${p[4]} ${p[5]} ${p[6]}" fill="none"`
-            + ` stroke="${this.TRANSITION_COLOR}"/>\n    <polygon class="arrow" points="`
+            + ` stroke="${this.TRANSITION_COLOR}" stroke-width="2"/>\n    <polygon class="arrow" points="`
             + `${text(arrow).join(" ")}" fill="${this.TRANSITION_COLOR}"/>`;
     }
 

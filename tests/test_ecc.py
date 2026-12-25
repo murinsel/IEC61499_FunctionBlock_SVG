@@ -62,6 +62,9 @@ class EccChecks:
         self.assertEqual([c[3] for c in curves(self.ecc(DEMO))],
                          [(285, 75), (285, 240), (225, 195), (255, 135), (135, 270), (397.5, 315)])
 
+    def test_lines_are_two_pixels_wide_as_in_the_ide(self):
+        self.assertEqual({e.get("stroke-width") for e in by_class(self.ecc(DEMO), "transition")}, {"2"})
+
     def test_curves_leave_the_state_at_a_right_angle(self):
         for points in curves(self.ecc(DEMO)):
             for end, handle in ((points[0], points[1]), (points[6], points[5])):

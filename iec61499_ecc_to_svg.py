@@ -277,7 +277,7 @@ class EccRenderer:
         self.boxes.extend((x, y, 0, 0) for x, y in curve + arrow)
         p = [f"{_n(x)},{_n(y)}" for x, y in points]
         return (f'    <path class="transition" d="M{p[0]} C{p[1]} {p[2]} {p[3]} C{p[4]} {p[5]} {p[6]}" fill="none"'
-                f' stroke="{self.TRANSITION_COLOR}"/>\n    <polygon class="arrow" points="'
+                f' stroke="{self.TRANSITION_COLOR}" stroke-width="2"/>\n    <polygon class="arrow" points="'
                 + " ".join(f"{_n(x)},{_n(y)}" for x, y in arrow) + f'" fill="{self.TRANSITION_COLOR}"/>')
 
     def _number_position(self, points: List[Point], names: List[Box], labels: List[Box],

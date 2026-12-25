@@ -67,7 +67,7 @@ Regeln aus `ECCTransitionRouter`, `ECStateConnectionAnchor` und `EdgeDirection` 
 - Mehrere Enden an einer Kante verteilen sich gleichmäßig, sortiert nach der Lage ihrer gespeicherten Punkte.
 - Die Linie verlässt die Kante rechtwinklig. Länge der Anfasser: 0,3 × Abstand, höchstens 150 px; bei Schleifen 1,1 × Abstand, höchstens 150 px.
 - Schleifen führen von der oberen zur unteren Kante oder umgekehrt.
-- Pfeilspitze: 7 px lang, 8 px breit.
+- Linienbreite: 2 px. Pfeilspitze: 7 px lang, 8 px breit.
 
 ### Nummern: bewusste Abweichung von der IDE
 
@@ -96,4 +96,4 @@ node iec61499_ecc_to_svg.js input.fbt -o output.svg
 - Dieselben Prüfungen laufen für Python und JavaScript: Positionen, Startzustand, Aktionen, Adapter-Ereignisse, Kurven, Kanten, Schleifen, Nummern, Zeichenfläche, Fehlerfälle.
 - Die Zeichnung beider Sprachen ist bei fester Zeichenbreite byte-identisch. Koordinaten werden dafür in beiden Sprachen gleich auf zwei Stellen gerundet.
 - Alle Standardbausteine mit ECC werden einmal lokal in beiden Sprachen verglichen.
-- Abgleich mit der laufenden IDE an `E_CTUD`, `E_STOPWATCH` (Schleife) und `E_DEMUX`. Verglichen werden Farben, Kanten, Reihenfolge und Kurvenform, nicht Textbreiten und Nummernplätze.
+- Abgleich mit der laufenden IDE an `E_CTUD`, `E_STOPWATCH` (Schleife) und `E_DEMUX`. Verglichen werden Farben, Kanten, Reihenfolge und Kurvenform, nicht Textbreiten und Nummernplätze. Liegt ein gespeicherter Punkt fast auf der Diagonale des Namensfelds, kann die Linie wegen der anderen Schriftmaße an der Nachbarkante enden (in `E_DEMUX` bei `State_4` → `START` und `State` → `State_4`, in `E_STOPWATCH` bei `Trig` → `STOP`). Mit den Schriftmaßen der IDE gerechnet, stimmen die Kanten aller 28 Übergänge überein.
