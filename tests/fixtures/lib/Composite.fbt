@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FBType Name="Composite" Comment="Ticks &amp; adds">
+  <InterfaceList>
+    <EventInputs><Event Name="START" Type="Event"/></EventInputs>
+    <EventOutputs><Event Name="DONE" Type="Event"/></EventOutputs>
+    <InputVars><VarDeclaration Name="VALUE" Type="INT"/></InputVars>
+    <OutputVars><VarDeclaration Name="SUM" Type="INT"/></OutputVars>
+  </InterfaceList>
+  <FBNetwork>
+    <FB Name="Tick" Type="Ticker" x="300" y="200"><Parameter Name="DT" Value="T#1s"/></FB>
+    <FB Name="Add" Type="Adder" x="2000" y="400"><Parameter Name="IN2" Value="5"/></FB>
+    <EventConnections>
+      <Connection Source="START" Destination="Tick.START" dx1="100"/>
+      <Connection Source="Tick.EO" Destination="Add.REQ" dx1="300"/>
+      <Connection Source="Add.CNF" Destination="DONE" dx1="200"/>
+    </EventConnections>
+    <DataConnections>
+      <Connection Source="VALUE" Destination="Add.IN1" dx1="150"/>
+      <Connection Source="Add.OUT" Destination="SUM" dx1="100"/>
+    </DataConnections>
+  </FBNetwork>
+</FBType>

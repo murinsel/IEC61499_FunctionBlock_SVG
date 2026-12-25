@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3-blue)](#requirements)
 [![Node.js](https://img.shields.io/badge/node.js-jsdom-green)](#requirements)
 
-Converts IEC 61499 function block XML definitions (`.fbt`, `.adp`, and `.sub` files) into SVG graphics styled like the [Eclipse 4diac IDE](https://eclipse.dev/4diac/).
+Converts IEC 61499 function block XML definitions (`.fbt`, `.adp`, and `.sub` files) and systems (`.sys` files) into SVG graphics styled like the [Eclipse 4diac IDE](https://eclipse.dev/4diac/).
 
 Available as both a **Python** script and a **JavaScript** module (browser + Node.js).
 
@@ -27,6 +27,12 @@ Available as both a **Python** script and a **JavaScript** module (browser + Nod
 - U-turn routing with dx1/dx2/dy bend hints from 4diac XML
 - Optional background grid with three hierarchy levels (dotted, dashed, thick dashed)
 - Configurable block sizes and margins via INI settings file
+
+### System Converter
+- Renders `.sys` files as separate SVGs: one per application, one per resource, and the system configuration
+- Marks mapped blocks with a bar in the device color
+- Shows connections to other resources as link symbols with their targets as tooltip
+- Grows the drawing area so that no block, label or line leaves the frame
 
 ### Common
 - Uses TGL fonts for authentic technical drawing style
@@ -131,6 +137,42 @@ node iec61499_network_to_svg.js input.fbt -o output.svg --type-lib /path/to/type
 
 Requires `jsdom` (`npm install jsdom`).
 
+### System Converter
+
+Renders the applications, resources and the system configuration of a `.sys` file.
+
+**Application:** the bar at the bottom of a block shows the device it is mapped to.
+
+![Application view with blocks mapped to three devices](docs/images/system-app.svg)
+
+**Resource:** the lock marks blocks of the resource type, chain symbols mark connections to other resources.
+
+![Resource view with start block, communication blocks and link symbols](docs/images/system-resource.svg)
+
+**System configuration:** devices with their resources, connected by a network segment.
+
+![System configuration with five devices and an Ethernet segment](docs/images/system-config.svg)
+
+<sub>Rendered from [`SystemTests.sys`](https://github.com/eclipse-4diac/4diac-examples/blob/71e8cfcc518c379652a7bf30fcfe40d7dc85a003/SystemTests/SystemTests.sys) of the [Eclipse 4diac examples](https://github.com/eclipse-4diac/4diac-examples), licensed under the [EPL 2.0](https://www.eclipse.org/legal/epl-2.0/). Text in these pictures is converted to outlines, so they look the same without the TGL fonts.</sub>
+
+```bash
+# All views into a directory
+python3 iec61499_system_to_svg.py Demo.sys -o out/ --type-lib /path/to/type/library
+
+# One view into a file
+python3 iec61499_system_to_svg.py Demo.sys --view resource --name PLC.RES1 -o res1.svg
+
+# All systems below a directory (Python only)
+python3 iec61499_system_to_svg.py /path/to/dir --batch -o out/
+
+# Node.js
+node iec61499_system_to_svg.js Demo.sys -o out/ --type-lib /path/to/type/library
+```
+
+`--view` takes `app`, `resource`, `sysconf` or `all` (default). `--name` selects one application (`App`) or resource (`Device.Resource`). Without `-o` the files are written next to the input: `<System>.app.<App>.svg`, `<System>.res.<Device>.<Resource>.svg` and `<System>.sysconf.svg`. The type library should also contain the `.res` and `.dev` types. `--stdout`, `--no-shadow`, `--grid`, `--settings`, `--font`, `--font-italic`, `--font-size` and `--version` work as in the network converter.
+
+In a browser, open `test_iec61499_system_to_svg.html`.
+
 ### Settings File (`block_size_settings.ini`)
 
 Controls block rendering dimensions and type library paths for network diagrams:
@@ -181,6 +223,13 @@ The JavaScript modules also export it as `VERSION`; the Python modules as `__ver
 
 - **Python**: stdlib only (Python 3). Optional `Pillow` for accurate text measurement (`pip install Pillow`).
 - **Node.js**: Requires `jsdom` (`npm install jsdom`).
+
+## Tests
+
+```bash
+npm install --no-save jsdom   # without it the JavaScript tests are skipped
+python3 -m unittest discover -s tests
+```
 
 ## Fonts
 

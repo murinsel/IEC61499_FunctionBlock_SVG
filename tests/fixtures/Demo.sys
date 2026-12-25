@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<System Name="Demo" Comment="Test system">
+  <Application Name="Main" Comment="Counting">
+    <SubAppNetwork>
+      <FB Name="Tick" Type="Ticker" x="700" y="300"><Parameter Name="DT" Value="T#1s"/></FB>
+      <FB Name="Add" Type="Adder" x="2000" y="300"><Parameter Name="IN2" Value="5"/></FB>
+      <FB Name="Far" Type="Adder" x="3500" y="300"/>
+      <FB Name="Loose" Type="Adder" x="3500" y="1500"/>
+      <SubApp Name="Inline" x="2000" y="1500">
+        <SubAppInterfaceList>
+          <SubAppEventInputs><SubAppEvent Name="GO" Type="Event"/></SubAppEventInputs>
+          <SubAppEventOutputs><SubAppEvent Name="OK" Type="Event"/></SubAppEventOutputs>
+          <InputVars><VarDeclaration Name="X" Type="INT"/></InputVars>
+        </SubAppInterfaceList>
+        <SubAppNetwork>
+          <FB Name="Hidden" Type="Adder" x="0" y="0"/>
+          <EventConnections><Connection Source="GO" Destination="Hidden.REQ"/></EventConnections>
+        </SubAppNetwork>
+      </SubApp>
+      <EventConnections>
+        <Connection Source="Tick.EO" Destination="Add.REQ" dx1="300"/>
+        <Connection Source="Add.CNF" Destination="Far.REQ" dx1="300"/>
+        <Connection Source="Add.CNF" Destination="Inline.GO" dx1="300" dx2="300" dy="700"/>
+        <Connection Source="Far.CNF" Destination="Loose.REQ" dx1="300" dx2="300" dy="700"/>
+      </EventConnections>
+      <DataConnections>
+        <Connection Source="Add.OUT" Destination="Far.IN1" dx1="200"/>
+      </DataConnections>
+    </SubAppNetwork>
+  </Application>
+  <Application Name="Second">
+    <SubAppNetwork>
+      <FB Name="Tick" Type="Ticker" x="700" y="1500"/>
+    </SubAppNetwork>
+  </Application>
+  <Device Name="PLC" Type="mini::MINI_DEV" x="500" y="1000">
+    <Parameter Name="MGR_ID" Value="&quot;localhost:61499&quot;"/>
+    <Parameter Name="EXTRA" Value="&quot;x&quot;"/>
+    <Attribute Name="Color" Value="255,128,0"/>
+    <Resource Name="RES1" Type="mini::MINI_RES" Comment="First">
+      <FBNetwork>
+        <FB Name="Tick" Type="Ticker" x="700" y="900"/>
+        <EventConnections>
+          <Connection Source="START.COLD" Destination="Main.Tick.START" dx1="100"/>
+          <Connection Source="START.WARM" Destination="Tick.START" dx1="100"/>
+        </EventConnections>
+      </FBNetwork>
+    </Resource>
+    <Resource Name="RES2" Type="mini::MINI_RES"><FBNetwork/></Resource>
+  </Device>
+  <Device Name="Panel" Type="mini::MINI_DEV" x="6000" y="100">
+    <Attribute Name="Color" Value="0,200,255"/>
+    <Resource Name="RES" Type="mini::MINI_RES"><FBNetwork/></Resource>
+  </Device>
+  <Mapping From="Main.Tick" To="PLC.RES1"/>
+  <Mapping From="Main.Add" To="PLC.RES1.Main.Add"/>
+  <Mapping From="Main.Inline" To="PLC.RES1"/>
+  <Mapping From="Main.Far" To="Panel.RES"/>
+  <Mapping From="Second.Tick" To="PLC.RES1"/>
+  <Segment Name="Net" Type="mini::Ethernet" x="600" y="300" dx1="2000">
+    <Attribute Name="Color" Value="120,210,145"/>
+  </Segment>
+  <Link SegmentName="Net" CommResource="PLC"/>
+  <Link SegmentName="Net" CommResource="Panel"/>
+</System>

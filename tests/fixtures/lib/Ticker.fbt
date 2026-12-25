@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FBType Name="Ticker" Comment="Periodic event">
+  <InterfaceList>
+    <EventInputs><Event Name="START" Type="Event"/><Event Name="STOP" Type="Event"/></EventInputs>
+    <EventOutputs><Event Name="EO" Type="Event"/></EventOutputs>
+    <InputVars><VarDeclaration Name="DT" Type="TIME"/></InputVars>
+  </InterfaceList>
+  <BasicFB/>
+</FBType>

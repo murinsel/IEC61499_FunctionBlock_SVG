@@ -1,7 +1,7 @@
 /**
  * IEC 61499 Function Block Network to SVG Converter
  *
- * Renders the internal network of composite FBs, SubApps, and Systems as SVG
+ * Renders the internal network of composite FBs and SubApps as SVG
  * diagrams in the style of 4diac IDE's network view.
  *
  * Usage (Node.js):
@@ -82,6 +82,10 @@ function loadBlockSizeSettings(iniText) {
     return bs;
 }
 
+// Advance widths of the type icon letters in TGL 0-17, in em. The letters are
+// placed by their left edge because macOS shifts text-anchor="middle" by 1px.
+const ICON_LETTER_WIDTHS = {A: 0.610, B: 0.603, C: 0.579, S: 0.610, Si: 0.808};
+
 function _truncateLabel(text, maxLen) {
     if (maxLen <= 0 || text.length <= maxLen) return text;
     return text.substring(0, maxLen) + "\u2026";
@@ -147,6 +151,16 @@ class FBInstance {
         this.adapterSectionTop = 0;
         this.adapterSectionHeight = 0;
         this.portPositions = {};
+        // Set by the system converter only
+        this.displayName = "";        // label, when name is an internal key such as "App/FB"
+        this.mappingColor = "";       // device color; draws the mapping bar
+        this.isTypeFb = false;        // FB owned by the resource type; draws the lock
+        this.interfaceFixed = false;  // ports already set, skip type resolution
+        this.portLinks = {};          // port -> remote endpoints
+    }
+
+    get label() {
+        return this.displayName || this.name;
     }
 }
 
@@ -191,6 +205,7 @@ class NetworkModel {
         // Canvas-to-pixel mapping (set by layout engine)
         this.canvasOriginX = 0;   // pixel x corresponding to canvas x=0
         this.canvasOriginY = 0;   // pixel y corresponding to canvas y=0
+        this.extraSvg = "";       // pre-rendered content drawn inside the frame
     }
 }
 
@@ -209,7 +224,7 @@ class NetworkParser {
         } else if (root.tagName === "FBType") {
             return this._parseFBType(root);
         } else if (root.tagName === "System") {
-            return this._parseSystem(root);
+            throw new Error("System files are handled by iec61499_system_to_svg.js");
         } else {
             throw new Error(`Unknown root element: ${root.tagName}`);
         }
@@ -247,20 +262,6 @@ class NetworkParser {
 
         const network = fbNetwork || compFB;
         if (network) this._parseNetworkContents(network, model);
-
-        return model;
-    }
-
-    _parseSystem(root) {
-        const model = new NetworkModel();
-        model.name = root.getAttribute("Name") || "Unknown";
-        model.comment = root.getAttribute("Comment") || "";
-        model.rootType = "System";
-
-        for (const app of root.querySelectorAll("Application")) {
-            const network = app.querySelector("SubAppNetwork");
-            if (network) this._parseNetworkContents(network, model);
-        }
 
         return model;
     }
@@ -433,14 +434,14 @@ class NetworkParser {
             );
             inst.isSubapp = true;
             inst.fbType = "SubApp";
-            for (const param of sub.querySelectorAll("Parameter")) {
+            for (const param of sub.querySelectorAll(":scope > Parameter")) {
                 inst.parameters[param.getAttribute("Name") || ""] = param.getAttribute("Value") || "";
             }
             model.instances.push(inst);
         }
 
         // Connections
-        for (const ec of network.querySelectorAll("EventConnections")) {
+        for (const ec of network.querySelectorAll(":scope > EventConnections")) {
             for (const conn of ec.querySelectorAll("Connection")) {
                 model.connections.push(new Connection(
                     conn.getAttribute("Source") || "",
@@ -453,7 +454,7 @@ class NetworkParser {
             }
         }
 
-        for (const dc of network.querySelectorAll("DataConnections")) {
+        for (const dc of network.querySelectorAll(":scope > DataConnections")) {
             for (const conn of dc.querySelectorAll("Connection")) {
                 model.connections.push(new Connection(
                     conn.getAttribute("Source") || "",
@@ -466,7 +467,7 @@ class NetworkParser {
             }
         }
 
-        for (const ac of network.querySelectorAll("AdapterConnections")) {
+        for (const ac of network.querySelectorAll(":scope > AdapterConnections")) {
             for (const conn of ac.querySelectorAll("Connection")) {
                 model.connections.push(new Connection(
                     conn.getAttribute("Source") || "",
@@ -494,6 +495,7 @@ class TypeResolver {
 
     resolve(model) {
         for (const inst of model.instances) {
+            if (inst.interfaceFixed) continue;
             if (inst.isAdapter) {
                 this._resolveAdapterInstance(inst, model);
             } else {
@@ -776,7 +778,11 @@ class NetworkLayoutEngine {
         this.TRIANGLE_HEIGHT = 10;
         this.FONT_SIZE = 12;
         this.MARGIN = 60;  // Margin around the diagram for interface ports
+        this.EMPTY_BODY_EXTRA = 10;  // extra height of the lower part when it has no ports
         this.SCALE = 0.15;  // 4diac canvas units → SVG pixels (lineHeight/100 = 15/100)
+        this.MAPPING_BAR_HEIGHT = 7;
+        this.FRAME_CLEARANCE = 20;  // minimum distance between content and frame
+        this.SYSTEM_VIEWS = ["Application", "Resource"];
         this.settings = settings || new BlockSizeSettings();
         if (this.settings.fontSize) {
             this.FONT_SIZE = this.settings.fontSize;
@@ -814,6 +820,8 @@ class NetworkLayoutEngine {
         for (const inst of model.instances) this._computePortPositions(inst);
         this._positionInterfacePorts(model);
         this._computeHeaderAndBorder(model);
+        this._fitBorderToContent(model);
+        if (this.SYSTEM_VIEWS.includes(model.rootType)) this.fitHeaderText(model);
     }
 
     _sizeInstance(inst) {
@@ -838,6 +846,8 @@ class NetworkLayoutEngine {
 
         const portRows = numEventRows + numDataRows + numAdapterRows;
         inst.blockHeight = (portRows + 1) * this.PORT_ROW_HEIGHT + this.BLOCK_MARGIN_PX + 2;  // +2 bottom padding
+        if (inst.mappingColor) inst.blockHeight += this.MAPPING_BAR_HEIGHT;
+        if (numDataRows + numAdapterRows === 0) inst.blockHeight += this.EMPTY_BODY_EXTRA;
 
         let shortType = inst.typeName.includes("::") ? inst.typeName.split("::").pop() : inst.typeName;
         shortType = _truncateLabel(shortType, this.settings.maxTypeLabelSize);
@@ -875,7 +885,8 @@ class NetworkLayoutEngine {
         inst.blockWidth = Math.max(typeSectionW, portsWidth);
 
         // Figure width includes the instance name label (may be wider than block)
-        const instanceNameWidth = this._measureText(inst.name, false) + 4;
+        let instanceNameWidth = this._measureText(inst.label, false) + 4;
+        if (inst.isTypeFb) instanceNameWidth += 2 * 14;  // lock icon; doubled because the name stays centered
         inst.figureWidth = Math.max(instanceNameWidth, inst.blockWidth);
 
         inst.nameSectionTop = inst.eventSectionHeight;
@@ -1156,7 +1167,13 @@ class NetworkLayoutEngine {
             allY.push(r.y, r.y + r.h);
         }
 
-        if (allX.length === 0) return;
+        if (allX.length === 0) {
+            if (this.SYSTEM_VIEWS.includes(model.rootType)) {
+                model.headerRect = { x: 0, y: 0, w: 1112, h: HEADER_HEIGHT };
+                model.outerBorderRect = { x: 0, y: 0, w: 1112, h: 574 };
+            }
+            return;
+        }
 
         const contentLeft = Math.min(...allX);
         let contentRight = Math.max(...allX);
@@ -1268,6 +1285,71 @@ class NetworkLayoutEngine {
             left = Math.min(left, inst.renderX - 3 - this._measureText(displayValue));
         }
         return [left, right];
+    }
+
+    // Shorten the header text so that it stays inside the frame.
+    fitHeaderText(model) {
+        const available = model.headerRect.w - 10;
+        let text = model.comment;
+        while (text && this._measureText(text) * 1.1 > available) text = text.slice(0, -1);  // 1.1: bold
+        if (text !== model.comment) model.comment = text.slice(0, -1) + "\u2026";
+    }
+
+    // Extend the frame where connections or labels would cross it. Nothing is
+    // moved. Composite and SubApp views only grow vertically and only when a
+    // line really crosses the frame, because their sidebars are tied to the
+    // left and right edges.
+    _fitBorderToContent(model) {
+        if (!model.outerBorderRect || model.instances.length === 0) return;
+        const systemView = this.SYSTEM_VIEWS.includes(model.rootType);
+        const xs = [];
+        let ys = [];
+
+        const router = new ConnectionRouter();
+        const instanceMap = {};
+        for (const inst of model.instances) instanceMap[inst.name] = inst;
+        const interfaceMap = {};
+        for (const ip of model.interfacePorts) interfaceMap[ip.name] = ip;
+        for (const conn of model.connections) {
+            for (const [px, py] of router.route(conn, model, instanceMap, interfaceMap)) {
+                xs.push(px);
+                ys.push(py);
+            }
+        }
+
+        if (systemView) {
+            for (const inst of model.instances) {
+                xs.push(...this._instanceXExtent(inst));
+                for (const name of Object.keys(inst.portLinks)) {
+                    if (name in inst.portPositions) {
+                        const px = inst.portPositions[name][0];
+                        xs.push(px === inst.renderX ? px - 20 : px + 17);
+                    }
+                }
+            }
+        }
+        if (ys.length === 0) ys = model.instances.map(i => i.renderY);
+
+        const trigger = systemView ? this.FRAME_CLEARANCE : 0;
+        const r = model.outerBorderRect;
+        const headerH = model.headerRect.h;
+        let left = r.x, right = r.x + r.w, top = r.y + headerH, bottom = r.y + r.h;
+        const minY = Math.min(...ys), maxY = Math.max(...ys);
+        if (minY < top + trigger) top = minY - this.FRAME_CLEARANCE;
+        if (maxY > bottom - trigger) bottom = maxY + this.FRAME_CLEARANCE;
+        if (systemView) {
+            left = Math.min(left, Math.min(...xs) - this.FRAME_CLEARANCE);
+            right = Math.max(right, Math.max(...xs) + this.FRAME_CLEARANCE);
+        }
+
+        model.headerRect = { x: left, y: top - headerH, w: right - left, h: headerH };
+        model.outerBorderRect = { x: left, y: top - headerH, w: right - left, h: bottom - top + headerH };
+        for (const sidebar of [model.inputSidebarRect, model.outputSidebarRect]) {
+            if (sidebar) {
+                sidebar.y = top;
+                sidebar.h = bottom - top;
+            }
+        }
     }
 
     getDiagramBounds(model) {
@@ -1834,6 +1916,8 @@ class NetworkSVGRenderer {
         }
         parts.push('  </g>');
 
+        if (model.extraSvg) parts.push(model.extraSvg);
+
         parts.push('</svg>');
         return parts.join("\n");
     }
@@ -1865,14 +1949,19 @@ class NetworkSVGRenderer {
     // Instance rendering
     _renderInstance(inst) {
         const parts = [];
-        parts.push(`    <g id="fb_${inst.name}" transform="translate(${inst.renderX.toFixed(1)}, ${inst.renderY.toFixed(1)})">`);
+        parts.push(`    <g id="fb_${inst.name.replace("/", ".")}" transform="translate(${inst.renderX.toFixed(1)}, ${inst.renderY.toFixed(1)})">`);
         parts.push(this._renderBlockOutline(inst));
+        if (inst.mappingColor) parts.push(this._renderMappingBar(inst));
         parts.push(this._renderNameSection(inst));
         parts.push(this._renderEventPorts(inst));
         parts.push(this._renderDataPorts(inst));
         parts.push(this._renderParameterLabels(inst));
         parts.push(this._renderAdapterPorts(inst));
         parts.push(this._renderInstanceLabel(inst));
+        if (inst.isTypeFb) parts.push(this._renderLock(inst));
+        for (const [portName, targets] of Object.entries(inst.portLinks)) {
+            parts.push(this._renderPortLink(inst, portName, targets));
+        }
         parts.push('    </g>');
         return parts.join("\n");
     }
@@ -1900,6 +1989,12 @@ class NetworkSVGRenderer {
         return `      <path d="${pathD}"
             fill="#FFFFFF" stroke="${this.BLOCK_STROKE_COLOR}" stroke-width="1.5"
             stroke-linejoin="round"${filterAttr}/>`;
+    }
+
+    _iconLetterWidth(letter, size) {
+        // Advance width of a type icon letter; measured when another font is configured.
+        if (this.FONT_FAMILY.toLowerCase().includes("tgl")) return ICON_LETTER_WIDTHS[letter] * size;
+        return this._measureText(letter) * size / this.FONT_SIZE;
     }
 
     _renderNameSection(inst) {
@@ -1956,9 +2051,9 @@ class NetworkSVGRenderer {
       <line x1="${cx1}" y1="${dcy}" x2="${cx2}" y2="${dcy}" stroke="#FF0000" stroke-width="1.2"/>`;
         } else {
             iconContent = `
-      <text x="${iconX + iconW / 2}" y="${centerY + 4}"
+      <text x="${(iconX + (iconW - this._iconLetterWidth(iconLetter, 10)) / 2).toFixed(2)}" y="${centerY + 4}"
             font-family="${this.FONT_FAMILY}" font-size="10" font-weight="bold"
-            fill="#000000" text-anchor="middle">${iconLetter}</text>`;
+            fill="#000000">${iconLetter}</text>`;
         }
 
         // Type name text position (after icon)
@@ -1983,7 +2078,39 @@ class NetworkSVGRenderer {
         return `      <!-- Instance Name -->
       <text x="${labelX}" y="${labelY}"
             font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-            fill="#000000" text-anchor="middle">${inst.name}</text>`;
+            fill="#000000" text-anchor="middle">${inst.label}</text>`;
+    }
+
+    // Bar in the device color along the bottom edge of a mapped block.
+    _renderMappingBar(inst) {
+        const i = 0.75, r = 2.25;  // stay inside the 1.5px block outline
+        const top = inst.blockHeight - 7;
+        const right = inst.blockWidth - i, bottom = inst.blockHeight - i;
+        return `      <path class="mapping-bar" d="M ${i} ${top.toFixed(1)} L ${right.toFixed(2)} ${top.toFixed(1)}`
+            + ` L ${right.toFixed(2)} ${(bottom - r).toFixed(2)} A ${r} ${r} 0 0 1 ${(right - r).toFixed(2)} ${bottom.toFixed(2)}`
+            + ` L ${i + r} ${bottom.toFixed(2)} A ${r} ${r} 0 0 1 ${i} ${(bottom - r).toFixed(2)} Z"`
+            + ` fill="${inst.mappingColor}"/>`;
+    }
+
+    // Lock left of the instance name: the FB belongs to the resource type.
+    _renderLock(inst) {
+        const x = inst.blockWidth / 2 - this._measureText(inst.label) / 2 - 12;
+        return `      <g class="type-lock" transform="translate(${x.toFixed(1)}, -15)">`
+            + `<path d="M 2 5 V 3.5 A 2.5 2.5 0 0 1 7 3.5 V 5" fill="none" stroke="#8A8A8A" stroke-width="1.3"/>`
+            + `<rect x="0.5" y="5" width="8" height="6" rx="1" fill="#E3B341" stroke="#9A7420" stroke-width="0.7"/></g>`;
+    }
+
+    // Chain icon at a port whose connection leads to another resource.
+    _renderPortLink(inst, portName, targets) {
+        if (!(portName in inst.portPositions)) return "";
+        const [px, py] = inst.portPositions[portName];
+        const x = px === inst.renderX ? -20 : inst.blockWidth + 1;
+        const y = py - inst.renderY - 8;
+        return `      <g class="port-link" transform="translate(${x.toFixed(1)}, ${y.toFixed(1)})"><title>${_xmlEscape(targets.join("\n"))}</title>`
+            + `<rect width="16" height="16" fill="#FFFFFF" fill-opacity="0"/>`
+            + `<g fill="none" stroke="#4A6FA5" stroke-width="1.6">`
+            + `<rect x="1.5" y="5.5" width="7.5" height="5" rx="2.5"/>`
+            + `<rect x="7" y="5.5" width="7.5" height="5" rx="2.5"/></g></g>`;
     }
 
     _renderEventPorts(inst) {
@@ -2303,14 +2430,58 @@ function convertNetworkToSvg(xmlString, options = {}) {
     const parser = new NetworkParser();
     const model = parser.parse(xmlString);
 
-    const resolver = new TypeResolver(options.typeLibXmls || {});
+    return renderNetworkModel(model, new TypeResolver(options.typeLibXmls || {}), { ...options, settings });
+}
+
+// Resolve types, lay out and render an already parsed network.
+function renderNetworkModel(model, resolver, options) {
     resolver.resolve(model);
-
-    const layout = new NetworkLayoutEngine(settings);
+    const layout = new NetworkLayoutEngine(options.settings);
     layout.layout(model);
+    return new NetworkSVGRenderer(options).render(model, layout);
+}
 
-    const renderer = new NetworkSVGRenderer({ ...options, settings });
-    return renderer.render(model, layout);
+// Node.js only: read all types below the library paths plus those next to the input file.
+// Returns { typeLibXmls: name -> XML, systemTypeXmls: contents of .res and .dev files }.
+function loadTypeLibraryFromDisk(typeLibPaths, inputDir) {
+    const fs = require('fs');
+    const path = require('path');
+    const typeLibXmls = {};
+    const systemTypeXmls = [];
+    const fbTypes = /\.(fbt|sub|adp)$/i;
+    const systemTypes = /\.(res|dev)$/i;
+
+    const walk = (dir, root) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const fullPath = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                walk(fullPath, root);
+            } else if (systemTypes.test(entry.name)) {
+                systemTypeXmls.push(fs.readFileSync(fullPath, 'utf-8'));
+            } else if (fbTypes.test(entry.name)) {
+                const content = fs.readFileSync(fullPath, 'utf-8');
+                const name = entry.name.replace(fbTypes, '');
+                typeLibXmls[name] = content;
+                const parts = path.relative(root, fullPath).split(path.sep);
+                parts[parts.length - 1] = name;
+                typeLibXmls[parts.join("::")] = content;
+            }
+        }
+    };
+    for (const libPath of typeLibPaths) {
+        if (fs.existsSync(libPath)) walk(libPath, libPath);
+    }
+    if (!typeLibPaths.includes(inputDir)) {
+        for (const entry of fs.readdirSync(inputDir, { withFileTypes: true })) {
+            const name = entry.name.replace(fbTypes, '');
+            if (fbTypes.test(entry.name) && !typeLibXmls[name]) {
+                typeLibXmls[name] = fs.readFileSync(path.join(inputDir, entry.name), 'utf-8');
+            } else if (systemTypes.test(entry.name)) {
+                systemTypeXmls.push(fs.readFileSync(path.join(inputDir, entry.name), 'utf-8'));
+            }
+        }
+    }
+    return { typeLibXmls, systemTypeXmls };
 }
 
 // ===========================================================================
@@ -2322,7 +2493,8 @@ if (typeof module !== 'undefined' && module.exports) {
         convertNetworkToSvg,
         NetworkParser, TypeResolver, NetworkLayoutEngine, ConnectionRouter, NetworkSVGRenderer,
         NetworkModel, FBInstance, Connection, InterfacePort, Port,
-        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, VERSION
+        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _formatParameterValue, _xmlEscape,
+        renderNetworkModel, loadTypeLibraryFromDisk, VERSION
     };
 
     if (require.main === module) {
@@ -2379,7 +2551,7 @@ if (typeof module !== 'undefined' && module.exports) {
         typeLibPaths = iniTypeLibPaths;
 
         if (!outputFile) {
-            outputFile = inputFile.replace(/\.(fbt|sub|sys)$/i, '.network.svg');
+            outputFile = inputFile.replace(/\.(fbt|sub)$/i, '.network.svg');
         }
 
         try {
@@ -2389,49 +2561,7 @@ if (typeof module !== 'undefined' && module.exports) {
             const { JSDOM } = require('jsdom');
             global.DOMParser = new JSDOM().window.DOMParser;
 
-            // Build type library from filesystem
-            const typeLibXmls = {};
-            for (const tlPath of typeLibPaths) {
-                const walkDir = (dir, rootPath) => {
-                    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-                        const fullPath = path.join(dir, entry.name);
-                        if (entry.isDirectory()) {
-                            walkDir(fullPath, rootPath);
-                        } else if (/\.(fbt|sub|adp)$/i.test(entry.name)) {
-                            try {
-                                const content = fs.readFileSync(fullPath, 'utf-8');
-                                const name = entry.name.replace(/\.(fbt|sub|adp)$/i, '');
-                                typeLibXmls[name] = content;
-
-                                // Also index by relative path with :: separators
-                                const rel = path.relative(rootPath, fullPath);
-                                const parts = rel.split(path.sep);
-                                parts[parts.length - 1] = name;
-                                const qualified = parts.join("::");
-                                typeLibXmls[qualified] = content;
-                            } catch (e) {}
-                        }
-                    }
-                };
-                if (fs.existsSync(tlPath)) walkDir(tlPath, tlPath);
-            }
-
-            // Also add the input file's directory
-            const inputDir = path.dirname(inputFile);
-            if (!typeLibPaths.includes(inputDir)) {
-                for (const entry of fs.readdirSync(inputDir, { withFileTypes: true })) {
-                    if (/\.(fbt|sub|adp)$/i.test(entry.name)) {
-                        try {
-                            const name = entry.name.replace(/\.(fbt|sub|adp)$/i, '');
-                            if (!typeLibXmls[name]) {
-                                typeLibXmls[name] = fs.readFileSync(path.join(inputDir, entry.name), 'utf-8');
-                            }
-                        } catch (e) {}
-                    }
-                }
-            }
-
-            options.typeLibXmls = typeLibXmls;
+            options.typeLibXmls = loadTypeLibraryFromDisk(typeLibPaths, path.dirname(inputFile)).typeLibXmls;
             options.settings = settings;
             const svg = convertNetworkToSvg(xmlContent, options);
             fs.writeFileSync(outputFile, svg, 'utf-8');

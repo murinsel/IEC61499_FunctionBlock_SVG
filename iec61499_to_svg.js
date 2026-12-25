@@ -13,6 +13,10 @@
 
 const VERSION = "1.0.1";
 
+// Advance widths of the type icon letters in TGL 0-17, in em. The letters are
+// placed by their left edge because macOS shifts text-anchor="middle" by 1px.
+const ICON_LETTER_WIDTHS = {A: 0.610, B: 0.603, C: 0.579, S: 0.610, Si: 0.808};
+
 // Port class
 class Port {
     constructor(name, portType = "", comment = "", associatedVars = []) {
@@ -750,6 +754,12 @@ class SVGRenderer {
         );
     }
 
+    _iconLetterWidth(letter, size) {
+        // Advance width of a type icon letter; measured when another font is configured.
+        if (this.FONT_FAMILY.toLowerCase().includes("tgl")) return ICON_LETTER_WIDTHS[letter] * size;
+        return this._measureText(letter, size);
+    }
+
     _renderNameSection(fb) {
         const centerY = this.nameSectionTop + this.NAME_SECTION_HEIGHT / 2;
 
@@ -841,9 +851,9 @@ class SVGRenderer {
           stroke="#FF0000" stroke-width="1.2"/>`;
         } else {
             iconContent = `
-    <text x="${iconX + iconW / 2}" y="${centerY + 5}"
+    <text x="${(iconX + (iconW - this._iconLetterWidth(iconLetter, 12)) / 2).toFixed(2)}" y="${centerY + 5}"
           font-family="${this.FONT_FAMILY}" font-size="12" font-weight="bold"
-          fill="#000000" text-anchor="middle">${iconLetter}</text>`;
+          fill="#000000">${iconLetter}</text>`;
         }
 
         return `
