@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SubAppType Name="Typed" Comment="Two adders">
+  <SubAppInterfaceList>
+    <SubAppEventInputs><SubAppEvent Name="REQ" Type="Event"/></SubAppEventInputs>
+    <SubAppEventOutputs><SubAppEvent Name="CNF" Type="Event"/></SubAppEventOutputs>
+    <InputVars><VarDeclaration Name="A" Type="INT"/></InputVars>
+    <OutputVars><VarDeclaration Name="B" Type="INT"/></OutputVars>
+  </SubAppInterfaceList>
+  <SubAppNetwork>
+    <FB Name="First" Type="Adder" x="200" y="100"/>
+    <FB Name="Second" Type="Adder" x="1500" y="100"/>
+    <EventConnections>
+      <Connection Source="REQ" Destination="First.REQ" dx1="100"/>
+      <Connection Source="First.CNF" Destination="Second.REQ" dx1="200"/>
+      <Connection Source="Second.CNF" Destination="CNF" dx1="100"/>
+    </EventConnections>
+    <DataConnections>
+      <Connection Source="A" Destination="First.IN1" dx1="100"/>
+      <Connection Source="First.OUT" Destination="Second.IN1" dx1="200"/>
+      <Connection Source="Second.OUT" Destination="B" dx1="100"/>
+    </DataConnections>
+  </SubAppNetwork>
+</SubAppType>

@@ -2,7 +2,7 @@
 """
 IEC 61499 Function Block Network to SVG Converter
 
-Renders the internal network of composite FBs, SubApps, and Systems as SVG
+Renders the internal network of composite FBs and SubApps as SVG
 diagrams in the style of 4diac IDE's network view.
 
 Shows FB instances as boxes with event/data/adapter connections routed between them.
@@ -238,6 +238,11 @@ def load_block_size_settings(path: str = None) -> BlockSizeSettings:
     return settings
 
 
+# Advance widths of the type icon letters in TGL 0-17, in em. The letters are
+# placed by their left edge because macOS shifts text-anchor="middle" by 1px.
+ICON_LETTER_WIDTHS = {"A": 0.610, "B": 0.603, "C": 0.579, "S": 0.610, "Si": 0.808}
+
+
 def _truncate_label(text: str, max_len: int) -> str:
     """Truncate a label and append '...' if it exceeds max_len characters.
 
@@ -318,6 +323,17 @@ class FBInstance:
     adapter_section_height: float = 0
     port_positions: Dict[str, Tuple[float, float]] = field(default_factory=dict)
 
+    # Set by the system converter only
+    display_name: str = ""       # label, when name is an internal key such as "App/FB"
+    mapping_color: str = ""      # device color; draws the mapping bar
+    is_type_fb: bool = False     # FB owned by the resource type; draws the lock
+    interface_fixed: bool = False  # ports already set, skip type resolution
+    port_links: Dict[str, List[str]] = field(default_factory=dict)  # port -> remote endpoints
+
+    @property
+    def label(self) -> str:
+        return self.display_name or self.name
+
 
 @dataclass
 class Connection:
@@ -346,7 +362,7 @@ class NetworkModel:
     """Complete network model."""
     name: str = ""
     comment: str = ""
-    root_type: str = ""          # "SubAppType", "FBType", "System"
+    root_type: str = ""          # "SubAppType", "FBType", "Application", "Resource", "SystemConfiguration"
     instances: List[FBInstance] = field(default_factory=list)
     connections: List[Connection] = field(default_factory=list)
     interface_ports: List[InterfacePort] = field(default_factory=list)
@@ -361,6 +377,7 @@ class NetworkModel:
     # Canvas-to-pixel mapping (set by layout engine)
     canvas_origin_x: float = 0   # pixel x corresponding to canvas x=0
     canvas_origin_y: float = 0   # pixel y corresponding to canvas y=0
+    extra_svg: str = ""          # pre-rendered content drawn inside the frame
 
 
 # ===========================================================================
@@ -383,7 +400,7 @@ class NetworkParser:
         elif root.tag == "FBType":
             return self._parse_fb_type(root)
         elif root.tag == "System":
-            return self._parse_system(root)
+            raise ValueError("System files are handled by iec61499_system_to_svg.py")
         else:
             raise ValueError(f"Unknown root element: {root.tag}")
 
@@ -429,22 +446,6 @@ class NetworkParser:
         network = fb_network if fb_network is not None else comp_fb
         if network is not None:
             self._parse_network_contents(network, model)
-
-        return model
-
-    def _parse_system(self, root: ET.Element) -> NetworkModel:
-        """Parse a System file."""
-        model = NetworkModel(
-            name=root.get("Name", "Unknown"),
-            comment=root.get("Comment", ""),
-            root_type="System"
-        )
-
-        # Systems have Application elements containing SubAppNetwork
-        for app in root.findall("Application"):
-            network = app.find("SubAppNetwork")
-            if network is not None:
-                self._parse_network_contents(network, model)
 
         return model
 
@@ -691,6 +692,8 @@ class TypeResolver:
         self._build_file_index()
 
         for inst in model.instances:
+            if inst.interface_fixed:
+                continue
             if inst.is_adapter:
                 self._resolve_adapter_instance(inst, model)
             else:
@@ -1003,7 +1006,11 @@ class NetworkLayoutEngine:
     TRIANGLE_HEIGHT = 10
     FONT_SIZE = 12
     MARGIN = 60           # Margin around the diagram for interface ports
+    EMPTY_BODY_EXTRA = 10  # extra height of the lower part when it has no ports
     SCALE = 0.15          # 4diac canvas units → SVG pixels (lineHeight/100 = 15/100)
+    MAPPING_BAR_HEIGHT = 7
+    FRAME_CLEARANCE = 20  # minimum distance between content and frame
+    SYSTEM_VIEWS = ("Application", "Resource")
 
     def __init__(self, settings: BlockSizeSettings = None):
         self.settings = settings or BlockSizeSettings()
@@ -1112,6 +1119,9 @@ class NetworkLayoutEngine:
 
         # Compute header and outer border
         self._compute_header_and_border(model)
+        self._fit_border_to_content(model)
+        if model.root_type in self.SYSTEM_VIEWS:
+            self.fit_header_text(model)
 
     def _size_instance(self, inst: FBInstance):
         """Calculate block dimensions for an instance."""
@@ -1133,10 +1143,14 @@ class NetworkLayoutEngine:
         # (marginHeight=1 per section, verticalSpacing=-1 between sections).
         port_rows = num_event_rows + num_data_rows + num_adapter_rows
         inst.block_height = (port_rows + 1) * self.PORT_ROW_HEIGHT + self.BLOCK_MARGIN_PX + 2  # +2 bottom padding
+        if inst.mapping_color:
+            inst.block_height += self.MAPPING_BAR_HEIGHT
 
         inst.event_section_height = num_event_rows * self.PORT_ROW_HEIGHT + 4  # +2 top + 2 bottom padding
         inst.data_section_height = (num_data_rows * self.PORT_ROW_HEIGHT + 1) if num_data_rows > 0 else 0  # +1 top padding
         inst.adapter_section_height = num_adapter_rows * self.PORT_ROW_HEIGHT if num_adapter_rows > 0 else 0
+        if num_data_rows + num_adapter_rows == 0:
+            inst.block_height += self.EMPTY_BODY_EXTRA
 
         # Width calculation
         # Instance name is rendered ABOVE the block, so it doesn't constrain block width.
@@ -1177,7 +1191,9 @@ class NetworkLayoutEngine:
         inst.block_width = max(name_section_width, ports_width)
 
         # Figure width includes the instance name label (may be wider than block)
-        instance_name_width = self._measure_text(inst.name, italic=False) + 4  # small padding
+        instance_name_width = self._measure_text(inst.label, italic=False) + 4  # small padding
+        if inst.is_type_fb:
+            instance_name_width += 2 * 14  # lock icon; doubled because the name stays centered
         inst.figure_width = max(instance_name_width, inst.block_width)
 
         inst.name_section_top = inst.event_section_height
@@ -1493,6 +1509,9 @@ class NetworkLayoutEngine:
             all_y.extend([sy, sy + sh])
 
         if not all_x:
+            if model.root_type in self.SYSTEM_VIEWS:
+                model.header_rect = (0, 0, 1112, HEADER_HEIGHT)
+                model.outer_border_rect = (0, 0, 1112, 574)
             return
 
         content_left = min(all_x)
@@ -1581,6 +1600,74 @@ class NetworkLayoutEngine:
         for i, port in enumerate(outputs):
             port.render_y = header_bottom + label_top_pad + i * sidebar_row_h
 
+
+    def fit_header_text(self, model: NetworkModel):
+        """Shorten the header text so that it stays inside the frame."""
+        available = model.header_rect[2] - 10
+        text = model.comment
+        while text and self._measure_text(text) * 1.1 > available:  # 1.1: bold
+            text = text[:-1]
+        if text != model.comment:
+            model.comment = text[:-1] + "…"
+
+    def _fit_border_to_content(self, model: NetworkModel):
+        """Extend the frame where connections or labels would cross it.
+
+        Nothing is moved. Composite and SubApp views only grow vertically and
+        only when a line really crosses the frame, because their sidebars are
+        tied to the left and right edges.
+        """
+        if not model.outer_border_rect or not model.instances:
+            return
+        system_view = model.root_type in self.SYSTEM_VIEWS
+        xs, ys = [], []
+
+        router = ConnectionRouter()
+        instance_map = {inst.name: inst for inst in model.instances}
+        interface_map = {ip.name: ip for ip in model.interface_ports}
+        for conn in model.connections:
+            for px, py in router.route(conn, model, instance_map, interface_map):
+                xs.append(px)
+                ys.append(py)
+
+        if system_view:
+            for inst in model.instances:
+                center = inst.render_x + inst.block_width / 2
+                xs.extend([center - inst.figure_width / 2, center + inst.figure_width / 2])
+                types = {p.name: p.port_type for p in inst.data_inputs}
+                types.update({p.name: "Event" for p in inst.event_inputs})
+                for name, value in inst.parameters.items():
+                    if name in types:
+                        text = _truncate_label(_format_parameter_value(value, types[name]),
+                                               self.settings.max_value_label_size)
+                        xs.append(inst.render_x - 3 - self._measure_text(text))
+                for name in inst.port_links:
+                    if name in inst.port_positions:
+                        px, _ = inst.port_positions[name]
+                        xs.append(px - 20 if px == inst.render_x else px + 17)
+        if not ys:
+            ys = [inst.render_y for inst in model.instances]
+
+        trigger = self.FRAME_CLEARANCE if system_view else 0
+        x, y, w, h = model.outer_border_rect
+        header_h = model.header_rect[3]
+        left, right, top, bottom = x, x + w, y + header_h, y + h
+        if min(ys) < top + trigger:
+            top = min(ys) - self.FRAME_CLEARANCE
+        if max(ys) > bottom - trigger:
+            bottom = max(ys) + self.FRAME_CLEARANCE
+        if system_view:
+            left = min(left, min(xs) - self.FRAME_CLEARANCE)
+            right = max(right, max(xs) + self.FRAME_CLEARANCE)
+
+        model.header_rect = (left, top - header_h, right - left, header_h)
+        model.outer_border_rect = (left, top - header_h, right - left, bottom - top + header_h)
+        if model.input_sidebar_rect:
+            sx, _, sw, _ = model.input_sidebar_rect
+            model.input_sidebar_rect = (sx, top, sw, bottom - top)
+        if model.output_sidebar_rect:
+            sx, _, sw, _ = model.output_sidebar_rect
+            model.output_sidebar_rect = (sx, top, sw, bottom - top)
 
     def get_diagram_bounds(self, model: NetworkModel) -> Tuple[float, float, float, float]:
         """Get the bounding box of the entire diagram (min_x, min_y, max_x, max_y)."""
@@ -2235,6 +2322,9 @@ class NetworkSVGRenderer:
             parts.append(self._render_instance(inst))
         parts.append('  </g>')
 
+        if model.extra_svg:
+            parts.append(model.extra_svg)
+
         parts.append('</svg>')
         return "\n".join(parts)
 
@@ -2268,10 +2358,12 @@ class NetworkSVGRenderer:
         x = inst.render_x
         y = inst.render_y
 
-        parts.append(f'    <g id="fb_{inst.name}" transform="translate({x:.1f}, {y:.1f})">')
+        parts.append(f'    <g id="fb_{inst.name.replace('/', '.')}" transform="translate({x:.1f}, {y:.1f})">')
 
         # Block outline
         parts.append(self._render_block_outline(inst))
+        if inst.mapping_color:
+            parts.append(self._render_mapping_bar(inst))
 
         # Name section
         parts.append(self._render_name_section(inst))
@@ -2290,6 +2382,10 @@ class NetworkSVGRenderer:
 
         # Instance name above the block
         parts.append(self._render_instance_label(inst))
+        if inst.is_type_fb:
+            parts.append(self._render_lock(inst))
+        for port_name, targets in inst.port_links.items():
+            parts.append(self._render_port_link(inst, port_name, targets))
 
         parts.append('    </g>')
         return "\n".join(parts)
@@ -2330,6 +2426,12 @@ class NetworkSVGRenderer:
         return f'''      <path d="{path_d}"
             fill="#FFFFFF" stroke="{self.BLOCK_STROKE_COLOR}" stroke-width="1.5"
             stroke-linejoin="round"{filter_attr}/>'''
+
+    def _icon_letter_width(self, letter: str, size: int) -> float:
+        """Advance width of a type icon letter; measured when another font is configured."""
+        if "tgl" in self.FONT_FAMILY.lower():
+            return ICON_LETTER_WIDTHS[letter] * size
+        return self._measure_text(letter) * size / self.FONT_SIZE
 
     def _render_name_section(self, inst: FBInstance) -> str:
         """Render name section with icon and type name only (instance name is above the block)."""
@@ -2421,9 +2523,9 @@ class NetworkSVGRenderer:
             stroke="#FF0000" stroke-width="1.2"/>'''
         else:
             icon_content = f'''
-      <text x="{icon_x + icon_w / 2}" y="{center_y + 4}"
+      <text x="{icon_x + (icon_w - self._icon_letter_width(icon_letter, 10)) / 2:.2f}" y="{center_y + 4}"
             font-family="{self.FONT_FAMILY}" font-size="10" font-weight="bold"
-            fill="#000000" text-anchor="middle">{icon_letter}</text>'''
+            fill="#000000">{icon_letter}</text>'''
 
         # Type name text position (after icon)
         text_x = icon_x + icon_w + gap_icon_text
@@ -2472,7 +2574,38 @@ class NetworkSVGRenderer:
         return f'''      <!-- Instance Name -->
       <text x="{label_x}" y="{label_y}"
             font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-            fill="#000000" text-anchor="middle">{inst.name}</text>'''
+            fill="#000000" text-anchor="middle">{inst.label}</text>'''
+
+    def _render_mapping_bar(self, inst: FBInstance) -> str:
+        """Bar in the device color along the bottom edge of a mapped block."""
+        i, r = 0.75, 2.25  # stay inside the 1.5px block outline
+        top = inst.block_height - 7
+        right, bottom = inst.block_width - i, inst.block_height - i
+        return (f'      <path class="mapping-bar" d="M {i} {top:.1f} L {right:.2f} {top:.1f}'
+                f' L {right:.2f} {bottom - r:.2f} A {r} {r} 0 0 1 {right - r:.2f} {bottom:.2f}'
+                f' L {i + r} {bottom:.2f} A {r} {r} 0 0 1 {i} {bottom - r:.2f} Z"'
+                f' fill="{inst.mapping_color}"/>')
+
+    def _render_lock(self, inst: FBInstance) -> str:
+        """Lock left of the instance name: the FB belongs to the resource type."""
+        x = inst.block_width / 2 - self._measure_text(inst.label) / 2 - 12
+        return (f'      <g class="type-lock" transform="translate({x:.1f}, -15)">'
+                f'<path d="M 2 5 V 3.5 A 2.5 2.5 0 0 1 7 3.5 V 5" fill="none" stroke="#8A8A8A" stroke-width="1.3"/>'
+                f'<rect x="0.5" y="5" width="8" height="6" rx="1" fill="#E3B341" stroke="#9A7420" stroke-width="0.7"/></g>')
+
+    def _render_port_link(self, inst: FBInstance, port_name: str, targets: List[str]) -> str:
+        """Chain icon at a port whose connection leads to another resource."""
+        if port_name not in inst.port_positions:
+            return ""
+        px, py = inst.port_positions[port_name]
+        x = -20 if px == inst.render_x else inst.block_width + 1
+        y = py - inst.render_y - 8
+        title = _xml_escape("\n".join(targets))
+        return (f'      <g class="port-link" transform="translate({x:.1f}, {y:.1f})"><title>{title}</title>'
+                f'<rect width="16" height="16" fill="#FFFFFF" fill-opacity="0"/>'
+                f'<g fill="none" stroke="#4A6FA5" stroke-width="1.6">'
+                f'<rect x="1.5" y="5.5" width="7.5" height="5" rx="2.5"/>'
+                f'<rect x="7" y="5.5" width="7.5" height="5" rx="2.5"/></g></g>')
 
     def _render_event_ports(self, inst: FBInstance) -> str:
         parts = []
@@ -2880,6 +3013,16 @@ class NetworkSVGRenderer:
 # High-Level API
 # ===========================================================================
 
+def render_network_model(model: NetworkModel, resolver: TypeResolver, settings: BlockSizeSettings,
+                         show_shadow: bool = True, show_grid: bool = False) -> str:
+    """Resolve types, lay out and render an already parsed network."""
+    resolver.resolve(model)
+    layout = NetworkLayoutEngine(settings=settings)
+    layout.layout(model)
+    renderer = NetworkSVGRenderer(show_shadow=show_shadow, show_grid=show_grid, settings=settings)
+    return renderer.render(model, layout)
+
+
 def convert_network_to_svg(xml_source, output_path: str = None,
                            type_lib = None,
                            show_shadow: bool = True,
@@ -2917,16 +3060,7 @@ def convert_network_to_svg(xml_source, output_path: str = None,
         if input_dir not in type_lib_paths:
             type_lib_paths.append(input_dir)
 
-    resolver = TypeResolver(type_lib_paths)
-    resolver.resolve(model)
-
-    # Layout
-    layout = NetworkLayoutEngine(settings=settings)
-    layout.layout(model)
-
-    # Render
-    renderer = NetworkSVGRenderer(show_shadow=show_shadow, show_grid=show_grid, settings=settings)
-    svg = renderer.render(model, layout)
+    svg = render_network_model(model, TypeResolver(type_lib_paths), settings, show_shadow, show_grid)
 
     # Write output
     if output_path:
@@ -2989,7 +3123,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Convert IEC 61499 Function Block Network to SVG (4diac network view style)"
     )
-    parser.add_argument("input", help="Input .fbt/.sub/.sys file or directory")
+    parser.add_argument("input", help="Input .fbt/.sub file or directory")
     parser.add_argument("--version", action="version",
                         version=f"%(prog)s {__version__}")
     parser.add_argument("-o", "--output", help="Output SVG file or directory")

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DeviceType Name="MINI_DEV" Comment="Device">
+  <VersionInfo Version="1.0"/>
+  <CompilerInfo packageName="mini"/>
+  <VarDeclaration Name="MGR_ID" Type="WSTRING"/>
+  <VarDeclaration Name="PRIO" Type="INT"/>
+</DeviceType>

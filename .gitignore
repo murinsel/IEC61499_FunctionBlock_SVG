@@ -7,10 +7,14 @@ __pycache__/
 
 # Generated SVG files (test output)
 *.svg
+!docs/images/*.svg
 !tgl/*.svg
 
 # Claude Code
 .claude/
 
 # Node.js (if used)
+node_modules/
+
+# Node
 node_modules/

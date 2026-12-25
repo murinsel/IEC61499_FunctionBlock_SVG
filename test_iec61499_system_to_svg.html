@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IEC 61499 System to SVG Converter</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            background-color: #f5f5f5;
+        }
+        h1 {
+            color: #333;
+        }
+        .container {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+        .panel {
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        .input-panel {
+            flex: 1;
+            min-width: 400px;
+        }
+        .output-panel {
+            flex: 2;
+            min-width: 600px;
+        }
+        textarea {
+            width: 100%;
+            height: 350px;
+            font-family: monospace;
+            font-size: 12px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            padding: 10px;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 10px 5px 10px 0;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button.secondary {
+            background-color: #607D8B;
+        }
+        button.secondary:hover {
+            background-color: #546E7A;
+        }
+        .options {
+            margin: 10px 0;
+        }
+        .options label {
+            margin-right: 15px;
+        }
+        #svgOutput {
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            padding: 10px;
+            background: white;
+            min-height: 400px;
+            overflow: auto;
+            position: relative;
+        }
+        #svgOutput svg {
+            max-width: none;
+        }
+        .zoom-controls {
+            margin: 10px 0;
+        }
+        .zoom-controls button {
+            padding: 5px 15px;
+            margin-right: 5px;
+        }
+        .zoom-controls span {
+            margin: 0 10px;
+            font-weight: bold;
+        }
+        #error {
+            color: red;
+            margin-top: 10px;
+        }
+        .type-lib-section {
+            margin: 10px 0;
+            padding: 10px;
+            background: #f9f9f9;
+            border-radius: 4px;
+        }
+        .type-lib-section h4 {
+            margin: 0 0 8px 0;
+            color: #555;
+        }
+        #typeLibStatus {
+            color: #666;
+            font-size: 12px;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1>IEC 61499 System to SVG Converter</h1>
+
+    <div class="container">
+        <div class="panel input-panel">
+            <h3>XML Input (.sys)</h3>
+            <textarea id="xmlInput" placeholder="Paste your system XML here..."></textarea>
+
+            <div class="type-lib-section">
+                <h4>Type Library (optional — for full interface resolution)</h4>
+                <input type="file" id="typeLibInput" webkitdirectory directory multiple
+                       style="display:none" onchange="loadTypeLibrary(this)">
+                <button class="secondary" onclick="document.getElementById('typeLibInput').click()">
+                    Select Type Library Folder...
+                </button>
+                <div id="typeLibStatus">No type library loaded. FB instances will use connection-inferred interfaces.</div>
+            </div>
+
+            <div class="type-lib-section">
+                <h4>Block Size Settings (optional)</h4>
+                <input type="file" id="settingsInput" accept=".ini" style="display:none" onchange="loadSettings(this)">
+                <button class="secondary" onclick="document.getElementById('settingsInput').click()">
+                    Load Settings INI...
+                </button>
+                <div id="settingsStatus">Using defaults. Load block_size_settings.ini to customize.</div>
+            </div>
+
+            <div class="options">
+                <label><input type="checkbox" id="showShadow" checked> Show Shadow</label>
+                <label><input type="checkbox" id="showGrid"> Show Grid</label>
+            </div>
+
+            <input type="file" id="fileInput" accept=".sys" style="display:none" onchange="loadFile(this)">
+            <button onclick="document.getElementById('fileInput').click()">Open File...</button>
+            <button onclick="convertToSvg()">Convert to SVG</button>
+            <button onclick="loadExample()">Load Example</button>
+            <button onclick="downloadSvg()">Download SVG</button>
+
+            <div id="error"></div>
+        </div>
+
+        <div class="panel output-panel">
+            <h3>SVG Output</h3>
+            <div class="zoom-controls">
+                <select id="viewSelect" onchange="showView()"></select>
+                <button onclick="zoomIn()">Zoom +</button>
+                <button onclick="zoomOut()">Zoom -</button>
+                <button onclick="zoomFit()">Fit</button>
+                <span id="zoomLevel">100%</span>
+            </div>
+            <div id="svgOutput"></div>
+        </div>
+    </div>
+
+    <script src="iec61499_network_to_svg.js"></script>
+    <script src="iec61499_system_to_svg.js"></script>
+    <script>
+        // Type library and settings storage
+        let typeLibXmls = {};
+        let settingsIniText = null;
+        let currentZoom = 1.0;
+
+        // Views of the last conversion: [{view, name, svg}]
+        let views = [];
+        let systemTypeXmls = [];
+        let systemName = '';
+
+        const exampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<System Name="Demo" Comment="Test system">
+  <Application Name="Main" Comment="Counting">
+    <SubAppNetwork>
+      <FB Name="Tick" Type="Ticker" x="700" y="300"><Parameter Name="DT" Value="T#1s"/></FB>
+      <FB Name="Add" Type="Adder" x="2000" y="300"><Parameter Name="IN2" Value="5"/></FB>
+      <FB Name="Far" Type="Adder" x="3500" y="300"/>
+      <FB Name="Loose" Type="Adder" x="3500" y="1500"/>
+      <SubApp Name="Inline" x="2000" y="1500">
+        <SubAppInterfaceList>
+          <SubAppEventInputs><SubAppEvent Name="GO" Type="Event"/></SubAppEventInputs>
+          <SubAppEventOutputs><SubAppEvent Name="OK" Type="Event"/></SubAppEventOutputs>
+          <InputVars><VarDeclaration Name="X" Type="INT"/></InputVars>
+        </SubAppInterfaceList>
+        <SubAppNetwork>
+          <FB Name="Hidden" Type="Adder" x="0" y="0"/>
+          <EventConnections><Connection Source="GO" Destination="Hidden.REQ"/></EventConnections>
+        </SubAppNetwork>
+      </SubApp>
+      <EventConnections>
+        <Connection Source="Tick.EO" Destination="Add.REQ" dx1="300"/>
+        <Connection Source="Add.CNF" Destination="Far.REQ" dx1="300"/>
+        <Connection Source="Add.CNF" Destination="Inline.GO" dx1="300" dx2="300" dy="700"/>
+        <Connection Source="Far.CNF" Destination="Loose.REQ" dx1="300" dx2="300" dy="700"/>
+      </EventConnections>
+      <DataConnections>
+        <Connection Source="Add.OUT" Destination="Far.IN1" dx1="200"/>
+      </DataConnections>
+    </SubAppNetwork>
+  </Application>
+  <Application Name="Second">
+    <SubAppNetwork>
+      <FB Name="Tick" Type="Ticker" x="700" y="1500"/>
+    </SubAppNetwork>
+  </Application>
+  <Device Name="PLC" Type="mini::MINI_DEV" x="500" y="1000">
+    <Parameter Name="MGR_ID" Value="&quot;localhost:61499&quot;"/>
+    <Parameter Name="EXTRA" Value="&quot;x&quot;"/>
+    <Attribute Name="Color" Value="255,128,0"/>
+    <Resource Name="RES1" Type="mini::MINI_RES" Comment="First">
+      <FBNetwork>
+        <FB Name="Tick" Type="Ticker" x="700" y="900"/>
+        <EventConnections>
+          <Connection Source="START.COLD" Destination="Main.Tick.START" dx1="100"/>
+          <Connection Source="START.WARM" Destination="Tick.START" dx1="100"/>
+        </EventConnections>
+      </FBNetwork>
+    </Resource>
+    <Resource Name="RES2" Type="mini::MINI_RES"><FBNetwork/></Resource>
+  </Device>
+  <Device Name="Panel" Type="mini::MINI_DEV" x="6000" y="100">
+    <Attribute Name="Color" Value="0,200,255"/>
+    <Resource Name="RES" Type="mini::MINI_RES"><FBNetwork/></Resource>
+  </Device>
+  <Mapping From="Main.Tick" To="PLC.RES1"/>
+  <Mapping From="Main.Add" To="PLC.RES1.Main.Add"/>
+  <Mapping From="Main.Inline" To="PLC.RES1"/>
+  <Mapping From="Main.Far" To="Panel.RES"/>
+  <Mapping From="Second.Tick" To="PLC.RES1"/>
+  <Segment Name="Net" Type="mini::Ethernet" x="600" y="300" dx1="2000">
+    <Attribute Name="Color" Value="120,210,145"/>
+  </Segment>
+  <Link SegmentName="Net" CommResource="PLC"/>
+  <Link SegmentName="Net" CommResource="Panel"/>
+</System>`;
+
+        function convertToSvg() {
+            const xmlInput = document.getElementById('xmlInput').value;
+            const errorDiv = document.getElementById('error');
+            const svgOutput = document.getElementById('svgOutput');
+
+            errorDiv.textContent = '';
+
+            if (!xmlInput.trim()) {
+                errorDiv.textContent = 'Please enter XML content';
+                return;
+            }
+
+            try {
+                const options = {
+                    showShadow: document.getElementById('showShadow').checked,
+                    showGrid: document.getElementById('showGrid').checked,
+                    typeLibXmls: typeLibXmls,
+                    systemTypeXmls: systemTypeXmls,
+                    settingsIni: settingsIniText
+                };
+
+                views = convertSystemToSvgs(xmlInput, options);
+                systemName = new DOMParser().parseFromString(xmlInput, 'text/xml').documentElement.getAttribute('Name');
+                const select = document.getElementById('viewSelect');
+                const previous = select.selectedIndex;
+                const kinds = { app: 'Application', resource: 'Resource', sysconf: 'System configuration' };
+                select.replaceChildren(...views.map(v => new Option(`${kinds[v.view]} ${v.name}`.trim())));
+                select.selectedIndex = previous >= 0 && previous < views.length ? previous : 0;
+                showView();
+            } catch (e) {
+                errorDiv.textContent = 'Error: ' + e.message;
+                console.error(e);
+            }
+        }
+
+        function showView() {
+            document.getElementById('svgOutput').innerHTML = views[document.getElementById('viewSelect').selectedIndex].svg;
+            currentZoom = 1.0;
+            document.getElementById('zoomLevel').textContent = '100%';
+        }
+
+        function loadFile(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                document.getElementById('xmlInput').value = e.target.result;
+                convertToSvg();
+            };
+            reader.readAsText(file);
+            input.value = '';
+        }
+
+        function loadTypeLibrary(input) {
+            const files = input.files;
+            if (!files || files.length === 0) return;
+
+            typeLibXmls = {};
+            systemTypeXmls = [];
+            let loaded = 0;
+            let total = 0;
+
+            for (const file of files) {
+                if (/\.(fbt|sub|adp|res|dev)$/i.test(file.name)) {
+                    total++;
+                    const reader = new FileReader();
+                    reader.onload = function(e) {
+                        const name = file.name.replace(/\.(fbt|sub|adp|res|dev)$/i, '');
+                        if (/\.(res|dev)$/i.test(file.name)) systemTypeXmls.push(e.target.result);
+                        else typeLibXmls[name] = e.target.result;
+
+                        // Also index by relative path with :: separators
+                        const relPath = file.webkitRelativePath || file.name;
+                        const parts = relPath.split('/');
+                        if (parts.length > 1 && !/\.(res|dev)$/i.test(file.name)) {
+                            // Remove the top-level directory and file extension
+                            const qualParts = parts.slice(1);
+                            qualParts[qualParts.length - 1] = name;
+                            typeLibXmls[qualParts.join('::')] = e.target.result;
+                        }
+
+                        loaded++;
+                        document.getElementById('typeLibStatus').textContent =
+                            `Loaded ${loaded}/${total} type definitions.`;
+
+                        // Auto-convert when all files are loaded and there's XML input
+                        if (loaded === total && document.getElementById('xmlInput').value.trim()) {
+                            convertToSvg();
+                        }
+                    };
+                    reader.readAsText(file);
+                }
+            }
+
+            if (total === 0) {
+                document.getElementById('typeLibStatus').textContent =
+                    'No type files found in selected folder.';
+            } else {
+                document.getElementById('typeLibStatus').textContent =
+                    `Loading ${total} type definitions...`;
+            }
+        }
+
+        function loadSettings(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                settingsIniText = e.target.result;
+                document.getElementById('settingsStatus').textContent =
+                    `Loaded settings from ${file.name}`;
+                // Re-convert if there's XML input
+                if (document.getElementById('xmlInput').value.trim()) {
+                    convertToSvg();
+                }
+            };
+            reader.readAsText(file);
+            input.value = '';
+        }
+
+        function loadExample() {
+            document.getElementById('xmlInput').value = exampleXml;
+            convertToSvg();
+        }
+
+        function downloadSvg() {
+            const view = views[document.getElementById('viewSelect').selectedIndex];
+            if (!view) {
+                document.getElementById('error').textContent = 'No SVG to download. Convert first.';
+                return;
+            }
+            const url = URL.createObjectURL(new Blob([view.svg], { type: 'image/svg+xml' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = systemSvgFileName(systemName, view);
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        function zoomIn() {
+            currentZoom *= 1.25;
+            applyZoom();
+        }
+
+        function zoomOut() {
+            currentZoom *= 0.8;
+            applyZoom();
+        }
+
+        function zoomFit() {
+            currentZoom = 1.0;
+            const svgOutput = document.getElementById('svgOutput');
+            const svgElem = svgOutput.querySelector('svg');
+            if (svgElem) {
+                svgElem.style.width = '100%';
+                svgElem.style.height = 'auto';
+                svgElem.style.transform = '';
+                svgElem.style.transformOrigin = '';
+            }
+            document.getElementById('zoomLevel').textContent = 'Fit';
+        }
+
+        function applyZoom() {
+            const svgOutput = document.getElementById('svgOutput');
+            const svgElem = svgOutput.querySelector('svg');
+            if (svgElem) {
+                svgElem.style.width = '';
+                svgElem.style.height = '';
+                svgElem.style.transform = `scale(${currentZoom})`;
+                svgElem.style.transformOrigin = 'top left';
+            }
+            document.getElementById('zoomLevel').textContent = `${Math.round(currentZoom * 100)}%`;
+        }
+
+        // Load example on page load
+        window.onload = loadExample;
+    </script>
+</body>
+</html>
