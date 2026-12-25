@@ -53,6 +53,11 @@ Beim Abgleich mit der IDE zählen deshalb Struktur, Reihenfolge, Farben und Canv
 
 Für `.fbt` und `.sub` gilt: Ragt keine Linie über den Rahmen hinaus, muss die Ausgabe **byte-identisch** bleiben. Ragt eine oben oder unten hinaus, wird auch hier der Rahmen samt Seitenleisten erweitert. Eine Messung über 59 vorhandene Dateien ergab keinen solchen Fall.
 
+Vergleichsstand sind die Konverter **nach** zwei gewünschten Korrekturen am Blockbild:
+
+- Das Typkürzel (`Si`, `B`, `C`, …) steht als Ganzes mittig im Symbol. Es wird über seine linke Kante platziert, weil macOS zentrierten Text um 1 px nach rechts versetzt.
+- Blöcke ohne Daten- und Adapterports, etwa `E_RESTART`, erhalten einen 10 px höheren Unterteil. Der Farbbalken passt dort genauso hinein wie bei anderen Blöcken.
+
 ### SystemModel
 
 - `System`: Name, Kommentar, Applications, Devices, Segmente, Links, Mappings
@@ -78,6 +83,7 @@ Farben stehen als `"R,G,B"` im Attribut `Color`. Fehlt es oder ist es ungültig,
 - Der Rahmen umschließt auf allen vier Seiten alle Blöcke, Instanznamen, Parameterwerte, Link-Symbole und Verbindungslinien, mit mindestens 20 px Abstand. Oben zählt der Abstand ab der Unterkante der Kopfzeile, damit keine Linie durch sie läuft.
 - Berechnet wird zuerst der Rahmen wie bisher (vertikaler Abstand 117 px zu den Blöcken, Mindestgröße). Reicht er auf einer Seite nicht, wird nur diese Seite erweitert. Blöcke und Linien werden dabei nicht verschoben.
 - Die Linien müssen dafür vor dem Rahmen geroutet werden.
+- Ein zu langer Text der Kopfzeile wird mit `…` gekürzt.
 - Die Kopfzeile zeigt den Pfad, bei vorhandenem Kommentar gefolgt von ` - Kommentar`: `System.App` bzw. `System.Device.Resource`.
 
 ## 5. Resource-Ansicht
