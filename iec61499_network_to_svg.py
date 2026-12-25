@@ -288,6 +288,11 @@ def _format_parameter_value(value: str, port_type: str = "") -> str:
     return value
 
 
+def _split_endpoint(endpoint: str) -> List[str]:
+    """Split Instance.Port or Instance.Port.Field into [instance, port path]; an interface port stays alone."""
+    return endpoint.split(".", 1)
+
+
 def _xml_escape(text: str) -> str:
     """Escape text for safe embedding in SVG/XML."""
     return (text
@@ -673,6 +678,17 @@ class NetworkParser:
 # Type Resolver
 # ===========================================================================
 
+def _insert_field_ports(ports: List[Port], path: str):
+    """Add a port for every level of a struct field path, below the port or field it belongs to."""
+    levels = path.split(".")
+    for depth in range(1, len(levels) + 1):
+        name, parent = ".".join(levels[:depth]), ".".join(levels[:depth - 1])
+        if any(p.name == name for p in ports):
+            continue
+        family = [i for i, p in enumerate(ports) if parent and f"{p.name}.".startswith(f"{parent}.")]
+        ports.insert(family[-1] + 1 if family else len(ports), Port(name=name))
+
+
 class TypeResolver:
     """Resolves FB instance interfaces from type library or connection inference."""
 
@@ -717,24 +733,41 @@ class TypeResolver:
         self._build_file_index()
 
         for inst in model.instances:
-            if inst.interface_fixed:
+            if not inst.interface_fixed:
+                if inst.is_adapter:
+                    self._resolve_adapter_instance(inst, model)
+                else:
+                    self._resolve_instance(inst, model)
+            self._add_struct_fields(inst, model)
+
+    def _add_struct_fields(self, inst: FBInstance, model: NetworkModel):
+        """Give struct fields used by parameters and connections (Port.Field) their own ports, like the 4diac IDE."""
+        for path in list(inst.parameters) + list(inst.port_links):
+            if "." not in path or path.startswith("__"):
                 continue
-            if inst.is_adapter:
-                self._resolve_adapter_instance(inst, model)
-            else:
-                self._resolve_instance(inst, model)
+            base = path.split(".")[0]
+            is_output = (any(p.name == base for p in inst.data_outputs)
+                         and not any(p.name == base for p in inst.data_inputs))
+            _insert_field_ports(inst.data_outputs if is_output else inst.data_inputs, path)
+        for conn in model.connections:
+            if conn.conn_type != "data":
+                continue
+            for endpoint, ports in ((conn.source, inst.data_outputs), (conn.destination, inst.data_inputs)):
+                name, *path = _split_endpoint(endpoint)
+                if name == inst.name and path and "." in path[0]:
+                    _insert_field_ports(ports, path[0])
 
     def _resolve_instance(self, inst: FBInstance, model: NetworkModel):
         """Resolve a single FB/SubApp instance interface."""
         # Tier 1: Filesystem lookup
         iface = self._lookup_type(inst.type_name)
         if iface:
-            inst.event_inputs = iface.get('event_inputs', [])
-            inst.event_outputs = iface.get('event_outputs', [])
-            inst.data_inputs = iface.get('data_inputs', [])
-            inst.data_outputs = iface.get('data_outputs', [])
-            inst.plugs = iface.get('plugs', [])
-            inst.sockets = iface.get('sockets', [])
+            inst.event_inputs = list(iface.get('event_inputs', []))
+            inst.event_outputs = list(iface.get('event_outputs', []))
+            inst.data_inputs = list(iface.get('data_inputs', []))
+            inst.data_outputs = list(iface.get('data_outputs', []))
+            inst.plugs = list(iface.get('plugs', []))
+            inst.sockets = list(iface.get('sockets', []))
             if not inst.fb_type:
                 inst.fb_type = iface.get('fb_type', 'BasicFB')
             # Supplement with connection-referenced ports not in type definition
@@ -756,16 +789,16 @@ class TypeResolver:
                 #   EventInputs = events coming IN to socket
                 #   EventOutputs = events going OUT from socket
                 # For a plug, these are reversed in the network view
-                inst.event_inputs = iface.get('event_outputs', [])
-                inst.event_outputs = iface.get('event_inputs', [])
-                inst.data_inputs = iface.get('data_outputs', [])
-                inst.data_outputs = iface.get('data_inputs', [])
+                inst.event_inputs = list(iface.get('event_outputs', []))
+                inst.event_outputs = list(iface.get('event_inputs', []))
+                inst.data_inputs = list(iface.get('data_outputs', []))
+                inst.data_outputs = list(iface.get('data_inputs', []))
             else:
                 # Socket: socket-side interface directly
-                inst.event_inputs = iface.get('event_inputs', [])
-                inst.event_outputs = iface.get('event_outputs', [])
-                inst.data_inputs = iface.get('data_inputs', [])
-                inst.data_outputs = iface.get('data_outputs', [])
+                inst.event_inputs = list(iface.get('event_inputs', []))
+                inst.event_outputs = list(iface.get('event_outputs', []))
+                inst.data_inputs = list(iface.get('data_inputs', []))
+                inst.data_outputs = list(iface.get('data_outputs', []))
             inst.fb_type = "Adapter"
             return
 
@@ -916,12 +949,12 @@ class TypeResolver:
         data_out_names = []
 
         for conn in model.connections:
-            src_parts = conn.source.split(".")
-            dst_parts = conn.destination.split(".")
+            src_parts = _split_endpoint(conn.source)
+            dst_parts = _split_endpoint(conn.destination)
 
             # Source: FBName.PortName → output port
             if len(src_parts) == 2 and src_parts[0] == inst.name:
-                port_name = src_parts[1]
+                port_name = src_parts[1].split(".")[0]
                 if conn.conn_type == "event":
                     if port_name not in event_out_names:
                         event_out_names.append(port_name)
@@ -931,7 +964,7 @@ class TypeResolver:
 
             # Destination: FBName.PortName → input port
             if len(dst_parts) == 2 and dst_parts[0] == inst.name:
-                port_name = dst_parts[1]
+                port_name = dst_parts[1].split(".")[0]
                 if conn.conn_type == "event":
                     if port_name not in event_in_names:
                         event_in_names.append(port_name)
@@ -941,7 +974,7 @@ class TypeResolver:
 
         # Add parameter ports that aren't already in data_in_names
         for param_name in inst.parameters:
-            if not param_name.startswith("__") and param_name not in data_in_names and param_name not in event_in_names:
+            if not param_name.startswith("__") and "." not in param_name and param_name not in data_in_names and param_name not in event_in_names:
                 data_in_names.append(param_name)
 
         inst.event_inputs = [Port(name=n, port_type="Event") for n in event_in_names]
@@ -964,11 +997,11 @@ class TypeResolver:
         conn_ei, conn_eo, conn_di, conn_do = [], [], [], []
 
         for conn in model.connections:
-            src_parts = conn.source.split(".")
-            dst_parts = conn.destination.split(".")
+            src_parts = _split_endpoint(conn.source)
+            dst_parts = _split_endpoint(conn.destination)
 
             if len(src_parts) == 2 and src_parts[0] == inst.name:
-                port_name = src_parts[1]
+                port_name = src_parts[1].split(".")[0]
                 if conn.conn_type == "event":
                     if port_name not in conn_eo:
                         conn_eo.append(port_name)
@@ -977,7 +1010,7 @@ class TypeResolver:
                         conn_do.append(port_name)
 
             if len(dst_parts) == 2 and dst_parts[0] == inst.name:
-                port_name = dst_parts[1]
+                port_name = dst_parts[1].split(".")[0]
                 if conn.conn_type == "event":
                     if port_name not in conn_ei:
                         conn_ei.append(port_name)
@@ -1005,7 +1038,7 @@ class TypeResolver:
         existing_di = {p.name for p in inst.data_inputs}
         existing_ei = {p.name for p in inst.event_inputs}
         for param_name in inst.parameters:
-            if not param_name.startswith("__") and param_name not in existing_di and param_name not in existing_ei:
+            if not param_name.startswith("__") and "." not in param_name and param_name not in existing_di and param_name not in existing_ei:
                 inst.data_inputs.append(Port(name=param_name))
                 existing_di.add(param_name)
 
@@ -1401,10 +1434,10 @@ class NetworkLayoutEngine:
         # i.e. dx1_px < half the distance from inst_min_x to dest FB.
         max_turn_offset = 0.0
         for conn in model.connections:
-            src_parts = conn.source.split(".")
+            src_parts = _split_endpoint(conn.source)
             if len(src_parts) == 1 and src_parts[0] in input_port_names and conn.dx1 != 0:
                 dx1_px = conn.dx1 * self.SCALE
-                dst_parts = conn.destination.split(".")
+                dst_parts = _split_endpoint(conn.destination)
                 if len(dst_parts) == 2:
                     dst_inst = instance_map_tmp.get(dst_parts[0])
                     if dst_inst:
@@ -1422,10 +1455,10 @@ class NetworkLayoutEngine:
         # In that case, shift all instances right to create room (like 4diac IDE).
         max_overshoot = 0.0
         for conn in model.connections:
-            src_parts = conn.source.split(".")
+            src_parts = _split_endpoint(conn.source)
             if len(src_parts) == 1 and src_parts[0] in input_port_names and conn.dx1 != 0:
                 dx1_px = conn.dx1 * self.SCALE
-                dst_parts = conn.destination.split(".")
+                dst_parts = _split_endpoint(conn.destination)
                 if len(dst_parts) == 2:
                     dst_inst = instance_map_tmp.get(dst_parts[0])
                     if dst_inst:
@@ -1456,9 +1489,9 @@ class NetworkLayoutEngine:
         # point doesn't route far back into the network to the left).
         max_right_turn_offset = 0.0
         for conn in model.connections:
-            dst_parts = conn.destination.split(".")
+            dst_parts = _split_endpoint(conn.destination)
             if len(dst_parts) == 1 and dst_parts[0] in output_port_names and conn.dx1 != 0:
-                src_parts = conn.source.split(".")
+                src_parts = _split_endpoint(conn.source)
                 if len(src_parts) == 2:
                     src_inst = instance_map_tmp.get(src_parts[0])
                     if src_inst:
@@ -1775,8 +1808,8 @@ class ConnectionRouter:
         x2, y2 = dst_pos
 
         # Check if source or destination is an interface port
-        src_parts = conn.source.split(".")
-        dst_parts = conn.destination.split(".")
+        src_parts = _split_endpoint(conn.source)
+        dst_parts = _split_endpoint(conn.destination)
         src_is_iface = len(src_parts) == 1 and src_parts[0] in interface_map
         dst_is_iface = len(dst_parts) == 1 and dst_parts[0] in interface_map
 
@@ -1867,7 +1900,7 @@ class ConnectionRouter:
                           interface_map: Dict[str, InterfacePort],
                           is_source: bool) -> Optional[Tuple[float, float]]:
         """Resolve a connection endpoint to (x, y) coordinates."""
-        parts = endpoint.split(".")
+        parts = _split_endpoint(endpoint)
         if len(parts) == 2:
             fb_name, port_name = parts
             inst = instance_map.get(fb_name)
@@ -2175,7 +2208,7 @@ class NetworkSVGRenderer:
     def _resolve_port_type(self, endpoint: str, model: NetworkModel,
                            instance_map: Dict[str, FBInstance]) -> str:
         """Resolve the data type of a connection endpoint (source or destination)."""
-        parts = endpoint.split(".")
+        parts = _split_endpoint(endpoint)
         if len(parts) == 2:
             fb_name, port_name = parts
             inst = instance_map.get(fb_name)
@@ -2345,8 +2378,8 @@ class NetworkSVGRenderer:
         left_idx = 0
         right_idx = 0
         for conn in model.connections:
-            src_parts = conn.source.split(".")
-            dst_parts = conn.destination.split(".")
+            src_parts = _split_endpoint(conn.source)
+            dst_parts = _split_endpoint(conn.destination)
             if len(src_parts) == 1 and src_parts[0] in interface_map:
                 conn._iface_index = left_idx
                 left_idx += 1
