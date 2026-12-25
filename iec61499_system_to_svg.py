@@ -7,6 +7,7 @@ file as separate SVGs in 4diac IDE style.
 """
 
 import argparse
+import colorsys
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -15,8 +16,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from iec61499_network_to_svg import (
-    BlockSizeSettings, Connection, FBInstance, NetworkModel, NetworkParser, Port,
-    TypeResolver, load_block_size_settings, render_network_model,
+    BlockSizeSettings, Connection, FBInstance, NetworkLayoutEngine, NetworkModel,
+    NetworkParser, NetworkSVGRenderer, Port, TypeResolver, _format_parameter_value,
+    _truncate_label, _xml_escape, load_block_size_settings, render_network_model,
 )
 
 DEFAULT_COLOR = "#A0A0A0"
@@ -27,6 +29,10 @@ def _warn(message: str):
     print(f"Warning: {message}", file=sys.stderr)
 
 
+def _short(type_name: str) -> str:
+    return type_name.split("::")[-1]
+
+
 def _parse_color(elem: ET.Element) -> str:
     for attr in elem.findall("Attribute"):
         if attr.get("Name") == "Color":
@@ -34,6 +40,13 @@ def _parse_color(elem: ET.Element) -> str:
             if match and all(int(v) <= 255 for v in match.groups()):
                 return "#" + "".join(f"{int(v):02X}" for v in match.groups())
     return DEFAULT_COLOR
+
+
+def darker_color(hex_color: str) -> str:
+    """Scale HSL lightness by 0.6, the counterpart of the renderer's _lighter_color."""
+    r, g, b = (int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    return "#" + "".join(f"{int(v * 255 + 0.5):02X}" for v in colorsys.hls_to_rgb(h, l * 0.6, s))
 
 
 # ===========================================================================
@@ -319,6 +332,169 @@ class NetworkViewBuilder:
 
 
 # ===========================================================================
+# System Configuration View
+# ===========================================================================
+
+Box = Tuple[float, float, float, float]  # x, y, w, h
+
+
+def link_points(device: Box, segment: Box) -> List[Tuple[float, float]]:
+    """Route a link from the segment to the device border like 4diac's LinkConnectionRouter."""
+    dx, dy, dw, dh = device
+    sx, sy, sw, sh = segment
+    cx, cy, mx, my = dx + dw / 2, dy + dh / 2, sx + sw / 2, sy + sh / 2
+    reach = max(abs(mx - cx) / dw, abs(my - cy) / dh)
+    end = (cx + (mx - cx) * 0.5 / reach, cy + (my - cy) * 0.5 / reach) if reach else (cx, dy)
+    if end[0] < sx:
+        return [(sx, my), (end[0], my), end]
+    if end[0] > sx + sw:
+        return [(sx + sw, my), (end[0], my), end]
+    return [(end[0], sy + sh if cy > my else sy), end]
+
+
+class SystemConfigRenderer:
+    """Renders devices, resources, segments and links."""
+
+    LINE_HEIGHT = 17
+    MIN_WIDTH, MIN_HEIGHT = 1112, 574
+    HEADER_HEIGHT, PAD_V, CLEARANCE = 25, 117, 20
+
+    def __init__(self, types: SystemTypeIndex, settings: BlockSizeSettings,
+                 show_shadow: bool = True, show_grid: bool = False):
+        self.types = types
+        self.settings = settings
+        self.layout = NetworkLayoutEngine(settings=settings)
+        self.renderer = NetworkSVGRenderer(show_shadow=show_shadow, show_grid=show_grid, settings=settings)
+        self.shadow = ' filter="url(#dropShadow)"' if show_shadow else ""
+
+    def _text(self, x: float, y: float, text: str, anchor: str = "start",
+              italic: bool = False, bold: bool = False) -> str:
+        family = self.renderer.FONT_FAMILY_ITALIC if italic else self.renderer.FONT_FAMILY
+        weight = ' font-weight="bold"' if bold else ""
+        return (f'<text x="{x:.1f}" y="{y + self.renderer.FONT_SIZE * 0.35:.1f}" font-family="{family}"'
+                f' font-size="{self.renderer.FONT_SIZE}"{weight} fill="#000000" text-anchor="{anchor}">'
+                f'{_xml_escape(text)}</text>')
+
+    def _width(self, text: str, italic: bool = False) -> float:
+        return self.layout._measure_text(text, italic=italic)
+
+    def _device_ports(self, device: Device) -> List[Port]:
+        root = self.types.find("DeviceType", device.type_name)
+        ports = []
+        if root is None:
+            _warn(f"device type {device.type_name} not found")
+        else:
+            ports = [Port(v.get("Name", ""), v.get("Type", "")) for v in root.iter("VarDeclaration")]
+        known = {p.name for p in ports}
+        return ports + [Port(name, "WSTRING") for name in device.parameters if name not in known]
+
+    def _name_and_type(self, x: float, y: float, name: str, type_name: str, bold: bool) -> str:
+        """Render 'name : type' starting at x."""
+        name_w, colon_w = self._width(name), self._width(":")
+        return "".join([
+            self._text(x, y, name, bold=bold),
+            self._text(x + name_w + 5, y, ":"),
+            self._text(x + name_w + 10 + colon_w, y, type_name, italic=True)])
+
+    def _name_and_type_width(self, name: str, type_name: str) -> float:
+        return self._width(name) + 10 + self._width(":") + self._width(type_name, italic=True)
+
+    def _render_segment(self, segment: Segment, box: Box) -> str:
+        x, y, w, h = box
+        type_name = _short(segment.type_name)
+        text_x = x + (w - self._name_and_type_width(segment.name, type_name)) / 2
+        return (f'    <g id="segment_{_xml_escape(segment.name)}"><rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}"'
+                f' height="{h:.1f}" rx="6" fill="{segment.color}"{self.shadow}/>'
+                f'{self._name_and_type(text_x, y + h / 2, segment.name, type_name, True)}</g>')
+
+    def _device_size(self, device: Device, ports: List[Port]) -> Tuple[float, float]:
+        lh = self.LINE_HEIGHT
+        width = max([self._width(device.name), self._width(_short(device.type_name), italic=True) + 10]
+                    + [self._width(p.name) + 12 for p in ports]
+                    + [self._name_and_type_width(r.name, _short(r.type_name)) + 10 for r in device.resources])
+        height = (lh + 11) + (lh * len(ports) + 1) + (lh + 4) * len(device.resources)
+        return width, height
+
+    def _param_text(self, device: Device, port: Port) -> str:
+        if port.name not in device.parameters:
+            return ""
+        value = _format_parameter_value(device.parameters[port.name], port.port_type)
+        return _truncate_label(value, self.settings.max_value_label_size)
+
+    def _render_device(self, device: Device, ports: List[Port], box: Box) -> str:
+        lh = self.LINE_HEIGHT
+        x, y, w, h = box
+        line = f'stroke="{darker_color(device.color)}" stroke-width="1"/>'
+        parts = [f'    <g id="device_{_xml_escape(device.name)}">',
+                 self._text(x + w / 2, y - lh / 2, device.name, "middle", bold=True),
+                 f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="3"'
+                 f' fill="{device.color}"{self.shadow}/>',
+                 self._text(x + w / 2, y + lh / 2, _short(device.type_name), "middle", italic=True)]
+        cur = y + lh + 10
+        parts.append(f'<line x1="{x:.1f}" y1="{cur + 0.5:.1f}" x2="{x + w:.1f}" y2="{cur + 0.5:.1f}" {line}')
+        cur += 1
+        for port in ports:
+            mid = cur + lh / 2
+            color = self.renderer._get_port_color(port.port_type)
+            parts.append(f'<polygon points="{x:.1f},{mid - 5:.1f} {x + 5:.1f},{mid:.1f} {x:.1f},{mid + 5:.1f}"'
+                         f' fill="{color}"/>')
+            parts.append(self._text(x + 6, mid, port.name))
+            value = self._param_text(device, port)
+            if value:
+                parts.append(self._text(x - 3, mid, value, "end"))
+            cur += lh
+        parts.append(f'<line x1="{x:.1f}" y1="{cur + 0.5:.1f}" x2="{x + w:.1f}" y2="{cur + 0.5:.1f}" {line}')
+        cur += 1
+        for resource in device.resources:
+            parts.append(self._name_and_type(x + 5, cur + (lh + 4) / 2, resource.name,
+                                             _short(resource.type_name), False))
+            cur += lh + 4
+        parts.append("</g>")
+        return "".join(parts)
+
+    def render(self, system: SystemModel) -> str:
+        scale, lh = self.layout.SCALE, self.LINE_HEIGHT
+        body, xs, ys = [], [], []
+        segment_boxes, device_boxes = {}, {}
+
+        for segment in system.segments:
+            segment_boxes[segment.name] = (segment.x * scale, segment.y * scale, segment.width * scale, lh + 12)
+        for device in system.devices:
+            ports = self._device_ports(device)
+            width, height = self._device_size(device, ports)
+            x, y = device.x * scale, device.y * scale + lh
+            device_boxes[device.name] = (x, y - lh, width, height + lh)
+            body.append(self._render_device(device, ports, (x, y, width, height)))
+            xs.extend(x - 3 - self._width(self._param_text(device, p)) for p in ports)
+
+        colors = {s.name: s.color for s in system.segments}
+        links = []
+        for segment_name, device_name in system.links:
+            points = link_points(device_boxes[device_name], segment_boxes[segment_name])
+            xs.extend(p[0] for p in points)
+            ys.extend(p[1] for p in points)
+            pts = " ".join(f"{px:.1f},{py:.1f}" for px, py in points)
+            links.append(f'    <polyline class="link" points="{pts}" fill="none"'
+                         f' stroke="{colors[segment_name]}" stroke-width="3"/>')
+        segments = [self._render_segment(s, segment_boxes[s.name]) for s in system.segments]
+        for x, y, w, h in list(segment_boxes.values()) + list(device_boxes.values()):
+            xs.extend([x, x + w])
+            ys.extend([y, y + h])
+
+        model = NetworkModel(name=system.name, root_type="SystemConfiguration")
+        model.comment = NetworkViewBuilder._title(system.name, system.comment)
+        model.extra_svg = "\n".join(['  <g id="system_configuration">'] + links + segments + body + ["  </g>"])
+        left, right, top, bottom = min(xs, default=0), max(xs, default=0), min(ys, default=0), max(ys, default=0)
+        width = max(right - left + 2 * self.CLEARANCE, self.MIN_WIDTH)
+        height = max(bottom - top + 2 * self.PAD_V + self.HEADER_HEIGHT, self.MIN_HEIGHT)
+        frame_x, frame_y = (left + right - width) / 2, top - self.PAD_V - self.HEADER_HEIGHT
+        model.header_rect = (frame_x, frame_y, width, self.HEADER_HEIGHT)
+        model.outer_border_rect = (frame_x, frame_y, width, height)
+        self.layout.fit_header_text(model)
+        return self.renderer.render(model, self.layout)
+
+
+# ===========================================================================
 # High-Level API
 # ===========================================================================
 
@@ -342,6 +518,7 @@ def convert_system_to_svgs(xml_text, type_lib_paths: List[str] = None, view: str
     jobs = [("app", a.name, lambda a=a: builder.build_app(a)) for a in system.applications]
     jobs += [("resource", f"{d.name}.{r.name}", lambda d=d, r=r: builder.build_resource(d, r))
              for d in system.devices for r in d.resources]
+    jobs.append(("sysconf", "", None))
 
     selected = [j for j in jobs if view in ("all", j[0]) and (name is None or j[1] == name)]
     if name is not None and not selected:
@@ -351,8 +528,11 @@ def convert_system_to_svgs(xml_text, type_lib_paths: List[str] = None, view: str
     resolver = TypeResolver(paths)
     result = []
     for kind, view_name, build in selected:
-        resolver._type_cache.clear()  # resolving extends cached port lists; keep views independent
-        svg = render_network_model(build(), resolver, settings, show_shadow, show_grid)
+        if build is None:
+            svg = SystemConfigRenderer(types, settings, show_shadow, show_grid).render(system)
+        else:
+            resolver._type_cache.clear()  # resolving extends cached port lists; keep views independent
+            svg = render_network_model(build(), resolver, settings, show_shadow, show_grid)
         result.append(SystemView(kind, view_name, svg))
     return result
 

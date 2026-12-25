@@ -12,8 +12,8 @@
 
 const isNode = typeof module !== 'undefined' && module.exports;
 const net = isNode ? require('./iec61499_network_to_svg.js') : {
-    BlockSizeSettings, FBInstance, NetworkModel, NetworkParser, Port, TypeResolver, loadBlockSizeSettings,
-    renderNetworkModel
+    BlockSizeSettings, FBInstance, NetworkLayoutEngine, NetworkModel, NetworkParser, NetworkSVGRenderer,
+    Port, TypeResolver, _formatParameterValue, _truncateLabel, _xmlEscape, loadBlockSizeSettings, renderNetworkModel
 };
 
 const DEFAULT_COLOR = "#A0A0A0";
@@ -61,6 +61,26 @@ function parseColor(elem) {
         if (match && values.every(v => v <= 255)) return toHex(values);
     }
     return DEFAULT_COLOR;
+}
+
+// Scale HSL lightness by 0.6, the counterpart of the renderer's _lighterColor.
+function darkerColor(hexColor) {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hexColor.substr(i, 2), 16) / 255);
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
+    const light = (max + min) / 2;
+    let hue = 0, sat = 0;
+    if (delta > 0) {
+        sat = delta / (1 - Math.abs(2 * light - 1));
+        if (max === r) hue = ((g - b) / delta + 6) % 6;
+        else if (max === g) hue = (b - r) / delta + 2;
+        else hue = (r - g) / delta + 4;
+    }
+    const l = light * 0.6;
+    const channel = n => {
+        const k = (n + hue * 2) % 12;
+        return Math.floor((l - sat * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255 + 0.5);
+    };
+    return toHex([channel(0), channel(8), channel(4)]);
 }
 
 // ===========================================================================
@@ -326,6 +346,176 @@ class NetworkViewBuilder {
 }
 
 // ===========================================================================
+// System Configuration View
+// ===========================================================================
+
+// Route a link from the segment to the device border like 4diac's LinkConnectionRouter.
+// Boxes are [x, y, w, h].
+function linkPoints([dx, dy, dw, dh], [sx, sy, sw, sh]) {
+    const cx = dx + dw / 2, cy = dy + dh / 2, mx = sx + sw / 2, my = sy + sh / 2;
+    const reach = Math.max(Math.abs(mx - cx) / dw, Math.abs(my - cy) / dh);
+    const end = reach ? [cx + (mx - cx) * 0.5 / reach, cy + (my - cy) * 0.5 / reach] : [cx, dy];
+    if (end[0] < sx) return [[sx, my], [end[0], my], end];
+    if (end[0] > sx + sw) return [[sx + sw, my], [end[0], my], end];
+    return [[end[0], cy > my ? sy + sh : sy], end];
+}
+
+// Renders devices, resources, segments and links.
+class SystemConfigRenderer {
+    constructor(types, options) {
+        this.LINE_HEIGHT = 17;
+        this.MIN_WIDTH = 1112;
+        this.MIN_HEIGHT = 574;
+        this.HEADER_HEIGHT = 25;
+        this.PAD_V = 117;
+        this.CLEARANCE = 20;
+        this.types = types;
+        this.settings = options.settings;
+        this.layout = new net.NetworkLayoutEngine(options.settings);
+        this.renderer = new net.NetworkSVGRenderer(options);
+        this.shadow = options.showShadow !== false ? ' filter="url(#dropShadow)"' : "";
+    }
+
+    _text(x, y, text, { anchor = "start", italic = false, bold = false } = {}) {
+        const r = this.renderer;
+        return `<text x="${x.toFixed(1)}" y="${(y + r.FONT_SIZE * 0.35).toFixed(1)}"`
+            + ` font-family="${italic ? r.FONT_FAMILY_ITALIC : r.FONT_FAMILY}" font-size="${r.FONT_SIZE}"`
+            + `${bold ? ' font-weight="bold"' : ""} fill="#000000" text-anchor="${anchor}">${net._xmlEscape(text)}</text>`;
+    }
+
+    _width(text, italic = false) {
+        return this.layout._measureText(text, italic);
+    }
+
+    _devicePorts(device) {
+        const root = this.types.find("DeviceType", device.typeName);
+        if (!root) warn(`device type ${device.typeName} not found`);
+        const ports = root ? Array.from(root.getElementsByTagName("VarDeclaration"))
+            .map(v => new net.Port(attr(v, "Name"), attr(v, "Type"))) : [];
+        const known = new Set(ports.map(p => p.name));
+        return ports.concat(Object.keys(device.parameters).filter(n => !known.has(n)).map(n => new net.Port(n, "WSTRING")));
+    }
+
+    // Render "name : type" starting at x.
+    _nameAndType(x, y, name, typeName, bold) {
+        const nameW = this._width(name), colonW = this._width(":");
+        return this._text(x, y, name, { bold }) + this._text(x + nameW + 5, y, ":")
+            + this._text(x + nameW + 10 + colonW, y, typeName, { italic: true });
+    }
+
+    _nameAndTypeWidth(name, typeName) {
+        return this._width(name) + 10 + this._width(":") + this._width(typeName, true);
+    }
+
+    _renderSegment(segment, [x, y, w, h]) {
+        const typeName = shortName(segment.typeName);
+        const textX = x + (w - this._nameAndTypeWidth(segment.name, typeName)) / 2;
+        return `    <g id="segment_${net._xmlEscape(segment.name)}"><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}"`
+            + ` height="${h.toFixed(1)}" rx="6" fill="${segment.color}"${this.shadow}/>`
+            + `${this._nameAndType(textX, y + h / 2, segment.name, typeName, true)}</g>`;
+    }
+
+    _deviceSize(device, ports) {
+        const lh = this.LINE_HEIGHT;
+        const width = Math.max(
+            this._width(device.name), this._width(shortName(device.typeName), true) + 10,
+            ...ports.map(p => this._width(p.name) + 12),
+            ...device.resources.map(r => this._nameAndTypeWidth(r.name, shortName(r.typeName)) + 10));
+        const height = (lh + 11) + (lh * ports.length + 1) + (lh + 4) * device.resources.length;
+        return [width, height];
+    }
+
+    _paramText(device, port) {
+        if (!(port.name in device.parameters)) return "";
+        const value = net._formatParameterValue(device.parameters[port.name], port.portType);
+        return net._truncateLabel(value, this.settings.maxValueLabelSize);
+    }
+
+    _renderDevice(device, ports, [x, y, w, h]) {
+        const lh = this.LINE_HEIGHT;
+        const line = at => `<line x1="${x.toFixed(1)}" y1="${(at + 0.5).toFixed(1)}" x2="${(x + w).toFixed(1)}" y2="${(at + 0.5).toFixed(1)}"`
+            + ` stroke="${darkerColor(device.color)}" stroke-width="1"/>`;
+        const parts = [
+            `    <g id="device_${net._xmlEscape(device.name)}">`,
+            this._text(x + w / 2, y - lh / 2, device.name, { anchor: "middle", bold: true }),
+            `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${device.color}"${this.shadow}/>`,
+            this._text(x + w / 2, y + lh / 2, shortName(device.typeName), { anchor: "middle", italic: true })
+        ];
+        let cur = y + lh + 10;
+        parts.push(line(cur));
+        cur += 1;
+        for (const port of ports) {
+            const mid = cur + lh / 2;
+            parts.push(`<polygon points="${x.toFixed(1)},${(mid - 5).toFixed(1)} ${(x + 5).toFixed(1)},${mid.toFixed(1)} ${x.toFixed(1)},${(mid + 5).toFixed(1)}"`
+                + ` fill="${this.renderer._getPortColor(port.portType)}"/>`);
+            parts.push(this._text(x + 6, mid, port.name));
+            const value = this._paramText(device, port);
+            if (value) parts.push(this._text(x - 3, mid, value, { anchor: "end" }));
+            cur += lh;
+        }
+        parts.push(line(cur));
+        cur += 1;
+        for (const resource of device.resources) {
+            parts.push(this._nameAndType(x + 5, cur + (lh + 4) / 2, resource.name, shortName(resource.typeName), false));
+            cur += lh + 4;
+        }
+        parts.push("</g>");
+        return parts.join("");
+    }
+
+    render(system) {
+        const scale = this.layout.SCALE, lh = this.LINE_HEIGHT;
+        const body = [], links = [], xs = [], ys = [];
+        const segmentBoxes = new Map(), deviceBoxes = new Map(), colors = new Map();
+
+        for (const s of system.segments) {
+            segmentBoxes.set(s.name, [s.x * scale, s.y * scale, s.width * scale, lh + 12]);
+            colors.set(s.name, s.color);
+        }
+        for (const device of system.devices) {
+            const ports = this._devicePorts(device);
+            const [width, height] = this._deviceSize(device, ports);
+            const x = device.x * scale, y = device.y * scale + lh;
+            deviceBoxes.set(device.name, [x, y - lh, width, height + lh]);
+            body.push(this._renderDevice(device, ports, [x, y, width, height]));
+            for (const p of ports) xs.push(x - 3 - this._width(this._paramText(device, p)));
+        }
+        for (const [segmentName, deviceName] of system.links) {
+            const points = linkPoints(deviceBoxes.get(deviceName), segmentBoxes.get(segmentName));
+            for (const [px, py] of points) {
+                xs.push(px);
+                ys.push(py);
+            }
+            links.push(`    <polyline class="link" points="${points.map(p => p.map(v => v.toFixed(1)).join(",")).join(" ")}" fill="none"`
+                + ` stroke="${colors.get(segmentName)}" stroke-width="3"/>`);
+        }
+        const segments = system.segments.map(s => this._renderSegment(s, segmentBoxes.get(s.name)));
+        for (const [x, y, w, h] of [...segmentBoxes.values(), ...deviceBoxes.values()]) {
+            xs.push(x, x + w);
+            ys.push(y, y + h);
+        }
+        if (xs.length === 0) {
+            xs.push(0);
+            ys.push(0);
+        }
+
+        const model = new net.NetworkModel();
+        model.name = system.name;
+        model.rootType = "SystemConfiguration";
+        model.comment = title(system.name, system.comment);
+        model.extraSvg = ['  <g id="system_configuration">', ...links, ...segments, ...body, "  </g>"].join("\n");
+        const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
+        const w = Math.max(right - left + 2 * this.CLEARANCE, this.MIN_WIDTH);
+        const h = Math.max(bottom - top + 2 * this.PAD_V + this.HEADER_HEIGHT, this.MIN_HEIGHT);
+        const x = (left + right - w) / 2, y = top - this.PAD_V - this.HEADER_HEIGHT;
+        model.headerRect = { x, y, w, h: this.HEADER_HEIGHT };
+        model.outerBorderRect = { x, y, w, h };
+        this.layout.fitHeaderText(model);
+        return this.renderer.render(model, this.layout);
+    }
+}
+
+// ===========================================================================
 // High-Level API
 // ===========================================================================
 
@@ -346,6 +536,7 @@ function convertSystemToSvgs(xmlText, options = {}) {
         ...system.applications.map(a => ({ view: "app", name: a.name, build: () => builder.buildApp(a) })),
         ...system.devices.flatMap(d => d.resources.map(r => (
             { view: "resource", name: `${d.name}.${r.name}`, build: () => builder.buildResource(d, r) }))),
+        { view: "sysconf", name: "", build: null }
     ];
     const inView = j => view === "all" || view === j.view;
     const selected = jobs.filter(j => inView(j) && (name === null || j.name === name));
@@ -356,7 +547,9 @@ function convertSystemToSvgs(xmlText, options = {}) {
     return selected.map(job => ({
         view: job.view,
         name: job.name,
-        svg: net.renderNetworkModel(job.build(), new net.TypeResolver(options.typeLibXmls || {}), renderOptions)
+        svg: job.build
+            ? net.renderNetworkModel(job.build(), new net.TypeResolver(options.typeLibXmls || {}), renderOptions)
+            : new SystemConfigRenderer(types, renderOptions).render(system)
     }));
 }
 
@@ -418,7 +611,7 @@ function main(argv) {
     }
 }
 
-const api = { convertSystemToSvgs, outputName, SystemParser, SystemTypeIndex, NetworkViewBuilder };
+const api = { convertSystemToSvgs, outputName, SystemParser, SystemTypeIndex, NetworkViewBuilder, SystemConfigRenderer, linkPoints, darkerColor };
 
 if (isNode) {
     module.exports = api;
