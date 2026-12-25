@@ -194,7 +194,7 @@ python3 iec61499_ecc_to_svg.py /path/to/dir --batch -o /output/dir
 node iec61499_ecc_to_svg.js input.fbt -o output.svg
 ```
 
-`--stdout`, `--no-shadow`, `--settings`, `--font`, `--font-size` and `--version` work as in the network converter. `--batch` skips blocks without an ECC.
+`--stdout`, `--no-shadow`, `--settings`, `--font`, `--font-size`, `--embed-font` and `--version` work as in the network converter. `--batch` skips blocks without an ECC.
 
 In a browser, open `test_iec61499_ecc_to_svg.html`, or load both scripts:
 
@@ -266,6 +266,19 @@ python3 -m unittest discover -s tests
 
 The `tgl/` directory contains TGL fonts (technical drawing standard) licensed under the [SIL Open Font License](tgl/Open%20Font%20License.txt). Install `TGL 0-17_std.ttf` (regular) and `TGL 0-16_std.ttf` (italic) for best results.
 
+### Embedding the font
+
+By default the SVG only names the font. Viewers without an installed TGL font
+show Times New Roman instead, and Safari does so even if the font is installed.
+`--embed-font` writes the TGL fonts the drawing uses into the SVG, so that it
+looks the same everywhere. Each file grows by about 100 KB, or 190 KB with italic
+text. The option only covers the bundled TGL fonts, not those chosen with `--font`.
+
+```bash
+python3 iec61499_network_to_svg.py input.fbt --embed-font
+node iec61499_network_to_svg.js input.fbt --embed-font
+```
+
 ### Choosing a different font
 
 All four converters accept a regular and an italic font, plus a size. Italic is
@@ -276,6 +289,7 @@ used for type names and the `Event` label; regular for everything else.
 | `--font SPEC` | Font for regular text |
 | `--font-italic SPEC` | Font for italic text. Defaults to `--font` when only that is given |
 | `--font-size PX` | Font size. Default 14 (single FB) / 12 (network) |
+| `--embed-font` | Write the bundled TGL fonts into the SVG, see below |
 | `--adapter-view plug\|socket` | Adapter types only (single FB). `plug` draws the declaration, `socket` the mirrored interface (IEC 61499-1, 5.5.3). Default `plug` |
 
 A `SPEC` is either a **CSS font-family stack**, passed through to the SVG

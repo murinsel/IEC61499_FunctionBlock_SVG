@@ -100,6 +100,9 @@ Network layout uses canvas→pixel scale (default 0.05), 20-unit grid snap, auto
   canvas the layout computed for it. Raqm would give subpixel advances directly but is
   frequently absent from Pillow builds. The JS converters measure via Canvas `measureText`,
   which is already subpixel — they need no equivalent workaround.
+- `--embed-font` runs on the finished SVG (`embed_fonts()` / `embedFonts()`): it adds the bundled
+  TGL files as data URLs after `local(...)`. The single FB converter has its own copy because it
+  names the family `TGL`. Safari never finds TGL through `local(...)`, even if it is installed.
 - Measuring font vs rendering font must agree. The JS `_measureText` has to expand the bare
   `TGL` family to its `_std` face names, because a measurement canvas does not see the SVG's
   `@font-face` block.

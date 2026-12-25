@@ -19,7 +19,8 @@ from iec61499_network_to_svg import (
     __version__,
     BlockSizeSettings, Connection, FBInstance, NetworkLayoutEngine, NetworkModel,
     NetworkParser, NetworkSVGRenderer, Port, TypeResolver, _format_parameter_value,
-    _comment_lines, _truncate_label, _xml_escape, load_block_size_settings, render_network_model,
+    _comment_lines, _truncate_label, _xml_escape, embed_fonts, load_block_size_settings,
+    render_network_model,
 )
 
 DEFAULT_COLOR = "#A0A0A0"
@@ -551,6 +552,8 @@ def convert_file(path: Path, args, settings: BlockSizeSettings, type_libs: List[
     libs = type_libs + [str(path.parent)] if str(path.parent) not in type_libs else type_libs
     text = path.read_bytes()
     views = convert_system_to_svgs(text, libs, args.view, args.name, settings, not args.no_shadow, args.grid)
+    if args.embed_font:
+        views = [SystemView(v.view, v.name, embed_fonts(v.svg)) for v in views]
     single_file = args.output and args.output.lower().endswith(".svg")
     if (args.stdout or single_file) and len(views) != 1:
         raise ValueError(f"{len(views)} views selected; use --view/--name to select exactly one")
@@ -584,6 +587,9 @@ def main() -> int:
     parser.add_argument("--font", metavar="SPEC", help="CSS font-family stack or font file for regular text")
     parser.add_argument("--font-italic", metavar="SPEC", help="Same for italic text (default: --font if given)")
     parser.add_argument("--font-size", type=int, metavar="PX", help="Font size in pixels (default: 12)")
+    parser.add_argument("--embed-font", action="store_true",
+                        help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
+                             "so that it looks right without installed fonts")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args()
 

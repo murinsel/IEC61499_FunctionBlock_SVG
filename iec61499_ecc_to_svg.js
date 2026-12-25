@@ -373,7 +373,7 @@ function main(argv) {
     const fs = require('fs');
     const path = require('path');
     const usage = 'Usage: node iec61499_ecc_to_svg.js input.fbt [-o output.svg] [--stdout] [--no-shadow]'
-        + ' [--settings file.ini] [--font FAMILY] [--font-size PX] [--version]';
+        + ' [--settings file.ini] [--font FAMILY] [--font-size PX] [--embed-font] [--version]';
     if (argv.includes('--version')) {
         console.log(`iec61499_ecc_to_svg.js ${net.VERSION}`);
         return;
@@ -385,6 +385,7 @@ function main(argv) {
             if (i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`);
             args[takeValue[argv[i]]] = argv[++i];
         } else if (argv[i] === "--stdout") args.stdout = true;
+        else if (argv[i] === "--embed-font") args.embedFont = true;
         else if (argv[i] === "--no-shadow") args.showShadow = false;
         else if (!argv[i].startsWith("-") && !args.input) args.input = argv[i];
         else throw new Error(`Unknown argument ${argv[i]}\n${usage}`);
@@ -400,7 +401,8 @@ function main(argv) {
     const settings = net.loadBlockSizeSettings(iniPath ? fs.readFileSync(iniPath, 'utf-8') : null);
     if (args.font) settings.font = args.font;
     if (args.fontSize) settings.fontSize = parseInt(args.fontSize, 10);
-    const svg = convertEccToSvg(fs.readFileSync(args.input, 'utf-8'), { showShadow: args.showShadow, settings });
+    let svg = convertEccToSvg(fs.readFileSync(args.input, 'utf-8'), { showShadow: args.showShadow, settings });
+    if (args.embedFont) svg = net.embedFonts(svg);
     if (args.stdout) {
         console.log(svg);
         return;

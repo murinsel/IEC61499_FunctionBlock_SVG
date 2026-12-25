@@ -2521,13 +2521,39 @@ function loadTypeLibraryFromDisk(typeLibPaths, inputDir) {
     return { typeLibXmls, systemTypeXmls };
 }
 
+/**
+ * Write the bundled TGL fonts the drawing uses into its @font-face rules (Node.js only).
+ * Without this the fonts must be installed, and Safari ignores even those.
+ */
+function embedFonts(svg) {
+    const fs = require('fs');
+    const path = require('path');
+    const end = svg.indexOf("</style>");
+    let style = svg.slice(0, Math.max(end, 0));
+    const body = svg.slice(Math.max(end, 0));
+    let embedded = false;
+    for (const face of ["TGL 0-17_std", "TGL 0-16_std"]) {
+        const source = `src: local("${face}")`;
+        if (style.includes(source) && body.includes(face)) {
+            const data = fs.readFileSync(path.join(__dirname, 'tgl', `${face}.ttf`)).toString('base64');
+            style = style.replace(source, `${source}, url("data:font/ttf;base64,${data}") format("truetype")`);
+            embedded = true;
+        }
+    }
+    if (!embedded) {
+        console.warn("Warning: --embed-font has no effect, the drawing does not use the bundled TGL fonts");
+        return svg;
+    }
+    return style + body;
+}
+
 // ===========================================================================
 // Node.js CLI
 // ===========================================================================
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
-        convertNetworkToSvg,
+        convertNetworkToSvg, embedFonts,
         NetworkParser, TypeResolver, NetworkLayoutEngine, ConnectionRouter, NetworkSVGRenderer,
         NetworkModel, FBInstance, Connection, InterfacePort, Port,
         BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _formatParameterValue, _xmlEscape, _commentLines,
@@ -2545,7 +2571,7 @@ if (typeof module !== 'undefined' && module.exports) {
         }
         if (args.length === 0) {
             console.log('Usage: node iec61499_network_to_svg.js input.fbt [-o output.svg] [--type-lib path] [--no-shadow] [--grid]');
-            console.log('                                          [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX]');
+            console.log('                                          [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font]');
             console.log('  --font/--font-italic take a CSS font-family stack, e.g. "Menlo, Consolas, monospace"');
             process.exit(1);
         }
@@ -2560,6 +2586,7 @@ if (typeof module !== 'undefined' && module.exports) {
             if (args[i] === '-o' && args[i + 1]) outputFile = args[++i];
             else if (args[i] === '--type-lib' && args[i + 1]) typeLibPaths.push(args[++i]);
             else if (args[i] === '--no-shadow') options.showShadow = false;
+            else if (args[i] === '--embed-font') options.embedFont = true;
             else if (args[i] === '--grid') options.showGrid = true;
             else if (args[i] === '--settings' && args[i + 1]) settingsPath = args[++i];
             else if (args[i] === '--font' && args[i + 1]) options.font = args[++i];
@@ -2600,7 +2627,8 @@ if (typeof module !== 'undefined' && module.exports) {
 
             options.typeLibXmls = loadTypeLibraryFromDisk(typeLibPaths, path.dirname(inputFile)).typeLibXmls;
             options.settings = settings;
-            const svg = convertNetworkToSvg(xmlContent, options);
+            let svg = convertNetworkToSvg(xmlContent, options);
+            if (options.embedFont) svg = embedFonts(svg);
             fs.writeFileSync(outputFile, svg, 'utf-8');
             console.log(`SVG written to: ${outputFile}`);
         } catch (error) {

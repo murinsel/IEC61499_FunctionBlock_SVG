@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from iec61499_network_to_svg import (
-    __version__, BlockSizeSettings, NetworkSVGRenderer, _xml_escape, load_block_size_settings,
+    __version__, BlockSizeSettings, NetworkSVGRenderer, _xml_escape, embed_fonts, load_block_size_settings,
 )
 
 Point = Tuple[float, float]
@@ -365,6 +365,9 @@ def main() -> int:
     parser.add_argument("--settings", help="Path to block_size_settings.ini (only [Font] is used)")
     parser.add_argument("--font", metavar="SPEC", help="CSS font-family stack or font file")
     parser.add_argument("--font-size", type=int, metavar="PX", help="Font size in pixels (default: 12)")
+    parser.add_argument("--embed-font", action="store_true",
+                        help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
+                             "so that it looks right without installed fonts")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args()
     if args.batch and args.stdout:
@@ -385,6 +388,8 @@ def main() -> int:
             target = Path(args.output) if args.output else path.with_suffix(".ecc.svg")
         try:
             svg = convert_ecc_to_svg(path.read_bytes(), settings, not args.no_shadow)
+            if args.embed_font:
+                svg = embed_fonts(svg)
             if args.stdout:
                 print(svg)
                 continue

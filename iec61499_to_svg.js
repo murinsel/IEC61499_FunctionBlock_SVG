@@ -1372,9 +1372,35 @@ function convertFbtToSvg(xmlString, options = {}) {
     return renderer.render(fb);
 }
 
+/**
+ * Write the bundled TGL fonts the drawing uses into its @font-face rules (Node.js only).
+ * Without this the fonts must be installed, and Safari ignores even those.
+ */
+function embedFonts(svg) {
+    const fs = require('fs');
+    const path = require('path');
+    const end = svg.indexOf("</style>");
+    let style = svg.slice(0, Math.max(end, 0));
+    const body = svg.slice(Math.max(end, 0));
+    let embedded = false;
+    for (const [face, marker] of [["TGL 0-17_std", 'TGL'], ["TGL 0-16_std", 'font-style="italic"']]) {
+        const source = `src: local("${face}")`;
+        if (style.includes(source) && body.includes(marker)) {
+            const data = fs.readFileSync(path.join(__dirname, 'tgl', `${face}.ttf`)).toString('base64');
+            style = style.replace(source, `${source}, url("data:font/ttf;base64,${data}") format("truetype")`);
+            embedded = true;
+        }
+    }
+    if (!embedded) {
+        console.warn("Warning: --embed-font has no effect, the drawing does not use the bundled TGL fonts");
+        return svg;
+    }
+    return style + body;
+}
+
 // Node.js CLI support
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { convertFbtToSvg, mirrorAdapter, IEC61499Parser, SVGRenderer, FunctionBlock, Port, VERSION };
+    module.exports = { convertFbtToSvg, embedFonts, mirrorAdapter, IEC61499Parser, SVGRenderer, FunctionBlock, Port, VERSION };
 
     // CLI execution
     if (require.main === module) {
@@ -1388,7 +1414,7 @@ if (typeof module !== 'undefined' && module.exports) {
         }
         if (args.length === 0) {
             console.log('Usage: node iec61499_to_svg.js input.fbt [-o output.svg] [--no-comments] [--no-types] [--no-shadow]');
-            console.log('                                  [--font FAMILY] [--font-italic FAMILY] [--font-size PX]');
+            console.log('                                  [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font]');
             console.log('                                  [--adapter-view plug|socket]');
             console.log('  --font/--font-italic take a CSS font-family stack, e.g. "Menlo, Consolas, monospace"');
             process.exit(1);
@@ -1417,6 +1443,8 @@ if (typeof module !== 'undefined' && module.exports) {
                 options.fontItalic = args[++i];
             } else if (args[i] === '--font-size' && args[i + 1]) {
                 options.fontSize = parseInt(args[++i], 10);
+            } else if (args[i] === '--embed-font') {
+                options.embedFont = true;
             } else if (args[i] === '--adapter-view') {
                 // Validate like Python's argparse choices: a typo must not silently
                 // fall back to the plug view and render the wrong port directions.
@@ -1443,7 +1471,8 @@ if (typeof module !== 'undefined' && module.exports) {
             const { JSDOM } = require('jsdom');
             global.DOMParser = new JSDOM().window.DOMParser;
 
-            const svg = convertFbtToSvg(xmlContent, options);
+            let svg = convertFbtToSvg(xmlContent, options);
+            if (options.embedFont) svg = embedFonts(svg);
             fs.writeFileSync(outputFile, svg, 'utf-8');
             console.log(`SVG written to: ${outputFile}`);
         } catch (error) {
