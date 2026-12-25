@@ -13,9 +13,13 @@ const library = net.loadTypeLibraryFromDisk ? net.loadTypeLibraryFromDisk(job.li
 const options = { ...library, ...job.options, settings: new net.BlockSizeSettings() };
 let result, error = null;
 try {
-    result = job.tool === 'network'
-        ? net.convertNetworkToSvg(job.xml, options)
-        : require(path.join(root, 'iec61499_system_to_svg.js')).convertSystemToSvgs(job.xml, options);
+    if (job.tool === 'network') {
+        result = net.convertNetworkToSvg(job.xml, options);
+    } else if (job.tool === 'single') {
+        result = require(path.join(root, 'iec61499_to_svg.js')).convertFbtToSvg(job.xml, job.options);
+    } else {
+        result = require(path.join(root, 'iec61499_system_to_svg.js')).convertSystemToSvgs(job.xml, options);
+    }
 } catch (e) {
     error = e.message;
 }

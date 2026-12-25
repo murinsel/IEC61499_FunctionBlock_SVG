@@ -26,7 +26,7 @@ except ImportError:
 
 # Advance widths of the type icon letters in TGL 0-17, in em. The letters are
 # placed by their left edge because macOS shifts text-anchor="middle" by 1px.
-ICON_LETTER_WIDTHS = {"A": 0.610, "B": 0.603, "C": 0.579, "S": 0.610, "Si": 0.808}
+ICON_LETTER_WIDTHS = {"A": 0.610, "B": 0.603, "C": 0.579, "F": 0.603, "S": 0.610, "Si": 0.808}
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +161,24 @@ def css_family_for_spec(spec: str, want_italic: bool = False) -> str:
     return spec
 
 
+def _xml_escape(text: str) -> str:
+    """Escape text for safe embedding in SVG/XML.
+
+    Source .fbt/.adp Comment attributes are free text and can contain
+    "<", ">", "&", or '"' (e.g. "True if CV <= 0"); embedding them
+    unescaped produces invalid XML that chokes strict SVG consumers
+    (observed: Typst's SVG parser erroring "invalid name token", and
+    the malformed content cascading into "maximum parsing depth
+    exceeded" once such an SVG's raw text leaks into a downstream
+    pandoc/typst PDF pipeline).
+    """
+    return (text
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;"))
+
+
 @dataclass
 class Port:
     """Represents an event or data port."""
@@ -200,6 +218,8 @@ class IEC61499Parser:
             return self._parse_adapter(root)
         elif root.tag == "SubAppType":
             return self._parse_subapp(root)
+        elif root.tag == "Function":
+            return self._parse_function(root)
         else:
             raise ValueError(f"Unknown root element: {root.tag}")
 
@@ -233,6 +253,24 @@ class IEC61499Parser:
             name=root.get("Name", "Unknown"),
             comment=root.get("Comment", ""),
             fb_type="Adapter"
+        )
+
+        version_info = root.find("VersionInfo")
+        if version_info is not None:
+            fb.version = version_info.get("Version", "")
+
+        interface = root.find("InterfaceList")
+        if interface is not None:
+            self._parse_interface(interface, fb)
+
+        return fb
+
+    def _parse_function(self, root: ET.Element) -> FunctionBlock:
+        """Parse a 4diac Function (.fct). Its unnamed output is the return value."""
+        fb = FunctionBlock(
+            name=root.get("Name", "Unknown"),
+            comment=root.get("Comment", ""),
+            fb_type="Function"
         )
 
         version_info = root.find("VersionInfo")
@@ -744,7 +782,7 @@ class SVGRenderer:
     def _calculate_label_width(self, port: Port, is_event: bool, is_left: bool,
                                is_adapter: bool = False) -> float:
         """Calculate the width of an external label for a port."""
-        dash_width = self._measure_text(" – ")
+        dash_width = self._measure_text(" \N{EN DASH} ")
 
         label_width = 0
         if self.show_comments and port.comment:
@@ -901,7 +939,7 @@ class SVGRenderer:
         return f'''
     <polygon points="{tri_points}" fill="{self.EVENT_PORT_COLOR}"/>
     <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">{port.name}</text>'''
+          fill="#000000" dominant-baseline="middle">{_xml_escape(port.name)}</text>'''
 
     def _render_event_output_port(self, port: Port, y: float) -> str:
         """Render an event output port (right side) - triangle and label only."""
@@ -922,7 +960,7 @@ class SVGRenderer:
         return f'''
     <polygon points="{tri_points}" fill="{self.EVENT_PORT_COLOR}"/>
     <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">{port.name}</text>'''
+          fill="#000000" text-anchor="end" dominant-baseline="middle">{_xml_escape(port.name)}</text>'''
 
     @staticmethod
     def _mini_fb_path(x: float, y: float, w: float, h: float) -> str:
@@ -971,6 +1009,8 @@ class SVGRenderer:
             icon_letter = "C"
         elif fb.fb_type == "ServiceInterfaceFB":
             icon_letter = "Si"
+        elif fb.fb_type == "Function":
+            icon_letter = "F"
         else:
             icon_letter = "S"
 
@@ -979,7 +1019,7 @@ class SVGRenderer:
             version_text = f'''
     <text x="{self.block_width / 2}" y="{center_y + 20}"
           font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE - 2}"
-          fill="#666666" text-anchor="middle">{fb.version}</text>'''
+          fill="#666666" text-anchor="middle">{_xml_escape(fb.version)}</text>'''
 
         # Icon dimensions
         icon_w = 18
@@ -1071,7 +1111,7 @@ class SVGRenderer:
     <!-- Block Name -->
     <text x="{text_x}" y="{center_y + 5}"
           font-family="{self.FONT_FAMILY_ITALIC}" font-size="{self.FONT_SIZE}"
-          fill="#000000" font-style="italic">{fb.name}</text>
+          fill="#000000" font-style="italic">{_xml_escape(fb.name)}</text>
     {version_text}'''
 
     def _render_data_ports(self, fb: FunctionBlock) -> str:
@@ -1116,7 +1156,7 @@ class SVGRenderer:
         return f'''
     <polygon points="{tri_points}" fill="{fill_color}"/>
     <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">{port.name}</text>'''
+          fill="#000000" dominant-baseline="middle">{_xml_escape(port.name)}</text>'''
 
     def _render_data_output_port(self, port: Port, y: float) -> str:
         """Render a data output port (right side) - triangle and label only."""
@@ -1138,7 +1178,7 @@ class SVGRenderer:
         return f'''
     <polygon points="{tri_points}" fill="{fill_color}"/>
     <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">{port.name}</text>'''
+          fill="#000000" text-anchor="end" dominant-baseline="middle">{_xml_escape(port.name)}</text>'''
 
     def _render_adapter_ports(self, fb: FunctionBlock) -> str:
         """Render adapter ports (sockets and plugs) at the bottom of the block."""
@@ -1208,7 +1248,7 @@ class SVGRenderer:
         return f'''
     <path d="{path_d}" fill="none" stroke="{adapter_color}" stroke-width="1"/>
     <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">{port.name}</text>'''
+          fill="#000000" dominant-baseline="middle">{_xml_escape(port.name)}</text>'''
 
     def _render_plug_port(self, port: Port, y: float) -> str:
         """Render a plug (output adapter) port - horizontally mirrored notched rectangle."""
@@ -1250,7 +1290,7 @@ class SVGRenderer:
         return f'''
     <path d="{path_d}" fill="{adapter_color}"/>
     <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">{port.name}</text>'''
+          fill="#000000" text-anchor="end" dominant-baseline="middle">{_xml_escape(port.name)}</text>'''
 
     def _render_external_labels(self, fb: FunctionBlock) -> str:
         """Render labels outside the block (comments and types).
@@ -1274,10 +1314,10 @@ class SVGRenderer:
             if self.show_types or (self.show_comments and port.comment):
                 label_parts = []
                 if self.show_comments and port.comment:
-                    label_parts.append(port.comment)
+                    label_parts.append(_xml_escape(port.comment))
                 if self.show_types:
                     if label_parts:
-                        label_parts.append(" – ")
+                        label_parts.append(" \N{EN DASH} ")
                     # Type in italic using tspan
                     label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">Event</tspan>')
                 label_text = "".join(label_parts)
@@ -1295,8 +1335,8 @@ class SVGRenderer:
                     label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">Event</tspan>')
                 if self.show_comments and port.comment:
                     if label_parts:
-                        label_parts.append(" – ")
-                    label_parts.append(port.comment)
+                        label_parts.append(" \N{EN DASH} ")
+                    label_parts.append(_xml_escape(port.comment))
                 label_text = "".join(label_parts)
                 parts.append(f'''
     <text x="{right_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
@@ -1309,11 +1349,11 @@ class SVGRenderer:
             if self.show_types or (self.show_comments and port.comment):
                 label_parts = []
                 if self.show_comments and port.comment:
-                    label_parts.append(port.comment)
+                    label_parts.append(_xml_escape(port.comment))
                 if self.show_types:
                     if label_parts:
-                        label_parts.append(" – ")
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{port.port_type}</tspan>')
+                        label_parts.append(" \N{EN DASH} ")
+                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{_xml_escape(port.port_type)}</tspan>')
                 label_text = "".join(label_parts)
                 parts.append(f'''
     <text x="{left_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
@@ -1326,11 +1366,11 @@ class SVGRenderer:
             if self.show_types or (self.show_comments and port.comment):
                 label_parts = []
                 if self.show_types:
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{port.port_type}</tspan>')
+                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{_xml_escape(port.port_type)}</tspan>')
                 if self.show_comments and port.comment:
                     if label_parts:
-                        label_parts.append(" – ")
-                    label_parts.append(port.comment)
+                        label_parts.append(" \N{EN DASH} ")
+                    label_parts.append(_xml_escape(port.comment))
                 label_text = "".join(label_parts)
                 parts.append(f'''
     <text x="{right_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
@@ -1343,13 +1383,13 @@ class SVGRenderer:
             if self.show_types or (self.show_comments and port.comment):
                 label_parts = []
                 if self.show_comments and port.comment:
-                    label_parts.append(port.comment)
+                    label_parts.append(_xml_escape(port.comment))
                 if self.show_types:
                     if label_parts:
-                        label_parts.append(" – ")
+                        label_parts.append(" \N{EN DASH} ")
                     # Use short adapter type name (last part after ::)
                     short_type = port.port_type.split("::")[-1] if "::" in port.port_type else port.port_type
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{short_type}</tspan>')
+                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{_xml_escape(short_type)}</tspan>')
                 label_text = "".join(label_parts)
                 parts.append(f'''
     <text x="{left_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
@@ -1363,11 +1403,11 @@ class SVGRenderer:
                 label_parts = []
                 if self.show_types:
                     short_type = port.port_type.split("::")[-1] if "::" in port.port_type else port.port_type
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{short_type}</tspan>')
+                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{_xml_escape(short_type)}</tspan>')
                 if self.show_comments and port.comment:
                     if label_parts:
-                        label_parts.append(" – ")
-                    label_parts.append(port.comment)
+                        label_parts.append(" \N{EN DASH} ")
+                    label_parts.append(_xml_escape(port.comment))
                 label_text = "".join(label_parts)
                 parts.append(f'''
     <text x="{right_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
@@ -1534,17 +1574,32 @@ class SVGRenderer:
         return "\n".join(parts)
 
 
+def mirror_adapter(fb: FunctionBlock) -> FunctionBlock:
+    """Return the socket view of an adapter type.
+
+    An adapter type is declared as seen from the plug (IEC 61499-1, 5.5.3 c).
+    A socket uses the same events and data with inputs and outputs swapped
+    (5.5.3 d). The With associations are unchanged.
+    """
+    fb.event_inputs, fb.event_outputs = fb.event_outputs, fb.event_inputs
+    fb.data_inputs, fb.data_outputs = fb.data_outputs, fb.data_inputs
+    return fb
+
+
 def convert_fbt_to_svg(input_path: str, output_path: Optional[str] = None,
                        show_comments: bool = True, show_types: bool = True,
                        show_shadow: bool = True, font: Optional[str] = None,
                        font_italic: Optional[str] = None,
-                       font_size: Optional[int] = None) -> str:
+                       font_size: Optional[int] = None,
+                       adapter_view: str = "plug") -> str:
     parser = IEC61499Parser()
     renderer = SVGRenderer(show_comments=show_comments, show_types=show_types,
                            show_shadow=show_shadow, font=font,
                            font_italic=font_italic, font_size=font_size)
 
     fb = parser.parse(input_path)
+    if adapter_view == "socket" and fb.fb_type == "Adapter":
+        fb = mirror_adapter(fb)
     svg = renderer.render(fb)
 
     if output_path:
@@ -1559,7 +1614,8 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
                   show_comments: bool = True, show_types: bool = True,
                   show_shadow: bool = True, font: Optional[str] = None,
                   font_italic: Optional[str] = None,
-                  font_size: Optional[int] = None) -> int:
+                  font_size: Optional[int] = None,
+                  adapter_view: str = "plug") -> int:
     input_path = Path(input_dir)
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
@@ -1573,6 +1629,9 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
     sub_pattern = "**/*.sub" if recursive else "*.sub"
     fbt_files.extend(input_path.glob(sub_pattern))
 
+    fct_pattern = "**/*.fct" if recursive else "*.fct"
+    fbt_files.extend(input_path.glob(fct_pattern))
+
     count = 0
     for fbt_file in fbt_files:
         try:
@@ -1583,7 +1642,8 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
             convert_fbt_to_svg(str(fbt_file), str(svg_file),
                              show_comments=show_comments, show_types=show_types,
                              show_shadow=show_shadow, font=font,
-                             font_italic=font_italic, font_size=font_size)
+                             font_italic=font_italic, font_size=font_size,
+                             adapter_view=adapter_view)
             count += 1
         except Exception as e:
             print(f"Error converting {fbt_file}: {e}", file=sys.stderr)
@@ -1616,6 +1676,10 @@ def main():
                              "that is given.")
     parser.add_argument("--font-size", type=int, metavar="PX",
                         help="Font size in pixels (default: 14)")
+    parser.add_argument("--adapter-view", choices=["plug", "socket"], default="plug",
+                        help="Adapter types only: plug draws the declaration, socket "
+                             "the mirrored interface with inputs and outputs swapped "
+                             "(default: plug)")
 
     args = parser.parse_args()
     input_path = Path(args.input)
@@ -1629,7 +1693,7 @@ def main():
     show_shadow = not args.no_shadow
 
     font_opts = dict(font=args.font, font_italic=args.font_italic,
-                     font_size=args.font_size)
+                     font_size=args.font_size, adapter_view=args.adapter_view)
 
     if args.batch or input_path.is_dir():
         output_dir = args.output or str(input_path) + "_svg"

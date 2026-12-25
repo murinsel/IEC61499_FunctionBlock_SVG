@@ -19,7 +19,7 @@ from iec61499_network_to_svg import (
     __version__,
     BlockSizeSettings, Connection, FBInstance, NetworkLayoutEngine, NetworkModel,
     NetworkParser, NetworkSVGRenderer, Port, TypeResolver, _format_parameter_value,
-    _truncate_label, _xml_escape, load_block_size_settings, render_network_model,
+    _comment_lines, _truncate_label, _xml_escape, load_block_size_settings, render_network_model,
 )
 
 DEFAULT_COLOR = "#A0A0A0"
@@ -483,7 +483,7 @@ class SystemConfigRenderer:
             ys.extend([y, y + h])
 
         model = NetworkModel(name=system.name, root_type="SystemConfiguration")
-        model.comment = NetworkViewBuilder._title(system.name, system.comment)
+        model.comment = " ".join(_comment_lines(NetworkViewBuilder._title(system.name, system.comment)))
         model.extra_svg = "\n".join(['  <g id="system_configuration">'] + links + segments + body + ["  </g>"])
         left, right, top, bottom = min(xs, default=0), max(xs, default=0), min(ys, default=0), max(ys, default=0)
         width = max(right - left + 2 * self.CLEARANCE, self.MIN_WIDTH)

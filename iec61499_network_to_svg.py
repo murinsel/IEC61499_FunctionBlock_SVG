@@ -55,6 +55,9 @@ _FONT_EXTENSIONS = (".ttf", ".ttc", ".otf", ".otc")
 # Fonts are measured at this multiple of the nominal size and scaled back down,
 # to recover the fractional glyph advances Pillow's basic layout rounds away.
 MEASURE_SUPERSAMPLE = 16
+# No bold face is loaded for measuring; bold glyphs are about 10 % wider than regular ones,
+# so bold text is measured conservatively as the regular width times this factor.
+BOLD_WIDTH_FACTOR = 1.1
 
 # (family_lower, want_italic) -> (path, index) or None
 _font_lookup_cache: Dict[tuple, Optional[tuple]] = {}
@@ -241,6 +244,22 @@ def load_block_size_settings(path: str = None) -> BlockSizeSettings:
 # Advance widths of the type icon letters in TGL 0-17, in em. The letters are
 # placed by their left edge because macOS shifts text-anchor="middle" by 1px.
 ICON_LETTER_WIDTHS = {"A": 0.610, "B": 0.603, "C": 0.579, "S": 0.610, "Si": 0.808}
+
+
+# Line height of the header comment relative to the font size (15 px at the default size 12)
+COMMENT_LINE_HEIGHT_FACTOR = 1.25
+
+
+def _comment_lines(comment: str) -> List[str]:
+    """Split a Comment attribute into display lines for the diagram header.
+
+    A comment may contain line breaks (``&#10;`` in the XML, as written by the
+    4diac IDE); leading whitespace of a continuation line is dropped.
+    """
+    lines = [line.strip() for line in comment.splitlines()]
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
 
 
 def _truncate_label(text: str, max_len: int) -> str:
@@ -670,21 +689,26 @@ class TypeResolver:
             lib = Path(lib_path)
             if not lib.exists():
                 continue
-            for ext in ['*.fbt', '*.sub', '*.adp']:
-                for f in lib.rglob(ext):
-                    # Index by filename (without extension)
-                    name = f.stem
-                    self._file_index[name] = str(f)
-                    # Also index by relative path with :: separators
-                    try:
-                        rel = f.relative_to(lib)
-                        # Convert path to :: namespace: iec61499/events/E_SWITCH.fbt → iec61499::events::E_SWITCH
-                        parts = list(rel.parts)
-                        parts[-1] = f.stem  # Remove extension
-                        qualified = "::".join(parts)
-                        self._file_index[qualified] = str(f)
-                    except ValueError:
-                        pass
+            valid_exts = {'.fbt', '.sub', '.adp'}
+            for f in lib.rglob('*'):
+                # Case-insensitive extension match: 4diac IDE itself writes some
+                # type files (.SUB, .FBT) with uppercase extensions, which a plain
+                # '*.sub'/'*.fbt' glob silently misses on case-sensitive filesystems.
+                if not f.is_file() or f.suffix.lower() not in valid_exts:
+                    continue
+                # Index by filename (without extension)
+                name = f.stem
+                self._file_index[name] = str(f)
+                # Also index by relative path with :: separators
+                try:
+                    rel = f.relative_to(lib)
+                    # Convert path to :: namespace: iec61499/events/E_SWITCH.fbt → iec61499::events::E_SWITCH
+                    parts = list(rel.parts)
+                    parts[-1] = f.stem  # Remove extension
+                    qualified = "::".join(parts)
+                    self._file_index[qualified] = str(f)
+                except ValueError:
+                    pass
         self._index_built = True
 
     def resolve(self, model: NetworkModel):
@@ -1093,13 +1117,14 @@ class NetworkLayoutEngine:
         if self._font_italic is None and self._font is not None:
             self._font_italic = self._font
 
-    def _measure_text(self, text: str, italic: bool = False) -> float:
+    def _measure_text(self, text: str, italic: bool = False, bold: bool = False) -> float:
         if PILLOW_AVAILABLE and self._font:
             font = self._font_italic if italic and self._font_italic else self._font
             # Advance width, not ink extent; fonts are opened supersampled.
-            return font.getlength(text) / MEASURE_SUPERSAMPLE
+            width = font.getlength(text) / MEASURE_SUPERSAMPLE
         else:
-            return len(text) * self.FONT_SIZE * 0.6
+            width = len(text) * self.FONT_SIZE * 0.6
+        return width * BOLD_WIDTH_FACTOR if bold else width
 
     def layout(self, model: NetworkModel):
         """Compute all positions and sizes."""
@@ -1489,6 +1514,10 @@ class NetworkLayoutEngine:
         Sidebars are adjusted to span from header separator to border bottom.
         """
         HEADER_HEIGHT = 25   # Height of the header bar (margin + text + margin)
+        # One extra text line per line break in the comment
+        comment_lines = _comment_lines(model.comment)
+        if len(comment_lines) > 1:
+            HEADER_HEIGHT += (len(comment_lines) - 1) * self.FONT_SIZE * COMMENT_LINE_HEIGHT_FACTOR
 
         # Determine the full horizontal and vertical extent (sidebars + instances)
         all_x = []
@@ -1536,7 +1565,14 @@ class NetworkLayoutEngine:
         network_left = content_left + input_sw
         network_right = content_right - output_sw
         network_w = network_right - network_left
-        network_h = content_bottom - content_top + 2 * border_pad_v + 25  # include header + padding
+        network_h = content_bottom - content_top + 2 * border_pad_v + HEADER_HEIGHT  # include header + padding
+
+        # The comment lines (drawn bold) must fit into the header; widen the network
+        # area instead of letting the text be clipped by the viewBox. System views
+        # shorten the text instead (fit_header_text).
+        if comment_lines and model.root_type not in self.SYSTEM_VIEWS:
+            comment_w = max(self._measure_text(line, bold=True) for line in comment_lines) + 10
+            MIN_NETWORK_WIDTH = max(MIN_NETWORK_WIDTH, comment_w - input_sw - output_sw)
 
         if network_w < MIN_NETWORK_WIDTH:
             extra = MIN_NETWORK_WIDTH - network_w
@@ -1623,11 +1659,13 @@ class NetworkLayoutEngine:
     def fit_header_text(self, model: NetworkModel):
         """Shorten the header text so that it stays inside the frame."""
         available = model.header_rect[2] - 10
-        text = model.comment
-        while text and self._measure_text(text) * 1.1 > available:  # 1.1: bold
-            text = text[:-1]
-        if text != model.comment:
-            model.comment = text[:-1] + "…"
+        lines = []
+        for line in _comment_lines(model.comment):
+            text = line
+            while text and self._measure_text(text, bold=True) > available:
+                text = text[:-1]
+            lines.append(line if text == line else text[:-1] + "…")
+        model.comment = "\n".join(lines)
 
     def _fit_border_to_content(self, model: NetworkModel):
         """Extend the frame where connections or labels would cross it.
@@ -2220,16 +2258,20 @@ class NetworkSVGRenderer:
             # Comment text
             if model.comment:
                 text_x = hx + 5
-                text_y = hy + hh / 2 + self.FONT_SIZE * 0.35
-                # Escape XML entities in comment
-                comment_text = (model.comment
-                    .replace("&", "&amp;")
-                    .replace("<", "&lt;")
-                    .replace(">", "&gt;")
-                    .replace('"', "&quot;"))
-                parts.append(f'  <text x="{text_x:.1f}" y="{text_y:.1f}"'
-                            f' font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"'
-                            f' font-weight="bold" fill="#333333">{comment_text}</text>')
+                lines = _comment_lines(model.comment)
+                line_h = self.FONT_SIZE * COMMENT_LINE_HEIGHT_FACTOR
+                # Vertically centered block of lines; a single line sits at the center as before
+                first_y = hy + hh / 2 - (len(lines) - 1) * line_h / 2 + self.FONT_SIZE * 0.35
+                for n, line in enumerate(lines):
+                    # Escape XML entities in comment
+                    comment_text = (line
+                        .replace("&", "&amp;")
+                        .replace("<", "&lt;")
+                        .replace(">", "&gt;")
+                        .replace('"', "&quot;"))
+                    parts.append(f'  <text x="{text_x:.1f}" y="{first_y + n * line_h:.1f}"'
+                                f' font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"'
+                                f' font-weight="bold" fill="#333333">{comment_text}</text>')
 
         # Render sidebar backgrounds (behind everything else)
         parts.append('  <g id="sidebars">')
@@ -2369,7 +2411,8 @@ class NetworkSVGRenderer:
         x = inst.render_x
         y = inst.render_y
 
-        parts.append(f'    <g id="fb_{inst.name.replace('/', '.')}" transform="translate({x:.1f}, {y:.1f})">')
+        element_id = inst.name.replace("/", ".")
+        parts.append(f'    <g id="fb_{element_id}" transform="translate({x:.1f}, {y:.1f})">')
 
         # Block outline
         parts.append(self._render_block_outline(inst))
@@ -2733,7 +2776,7 @@ class NetworkSVGRenderer:
         text_x = tri_x + tw + 1
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _truncate_label(port.name, self.settings.max_pin_label_size)
+        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
         return f'''      <polygon points="{tri_points}" fill="{color}"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000">{display_name}</text>'''
@@ -2749,7 +2792,7 @@ class NetworkSVGRenderer:
         text_x = tri_x - 1
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _truncate_label(port.name, self.settings.max_pin_label_size)
+        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
         return f'''      <polygon points="{tri_points}" fill="{color}"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000" text-anchor="end">{display_name}</text>'''
@@ -2783,7 +2826,7 @@ class NetworkSVGRenderer:
         text_x = rect_x + rect_w + 3
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _truncate_label(port.name, self.settings.max_pin_label_size)
+        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
         return f'''      <path d="{path_d}" fill="none" stroke="{self.ADAPTER_PORT_COLOR}" stroke-width="1"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000">{display_name}</text>'''
@@ -2817,7 +2860,7 @@ class NetworkSVGRenderer:
         text_x = rect_x - 3
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _truncate_label(port.name, self.settings.max_pin_label_size)
+        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
         return f'''      <path d="{path_d}" fill="{self.ADAPTER_PORT_COLOR}"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000" text-anchor="end">{display_name}</text>'''
@@ -2922,7 +2965,7 @@ class NetworkSVGRenderer:
 
         tw = self.TRIANGLE_WIDTH
         th = self.TRIANGLE_HEIGHT
-        display_name = _truncate_label(ip.name, self.settings.max_interface_bar_size)
+        display_name = _xml_escape(_truncate_label(ip.name, self.settings.max_interface_bar_size))
         text_y = y + self.FONT_SIZE * 0.35  # vertically center text with symbol
 
         # Adapter ports use socket/plug symbols
