@@ -1,7 +1,7 @@
 """Application view."""
 import unittest
 
-from common import (JsConverter, PythonConverter, block_box, by_class, connection_lines, element, frame, instance_ids,
+from common import (CHAR_WIDTH, JsConverter, PythonConverter, block_box, by_class, connection_lines, element, frame, instance_ids,
                     read, texts)
 
 ROUTE = 'Destination="Add.REQ" dx1="300"'
@@ -54,7 +54,7 @@ class AppChecks:
         header = next(t for t in texts(svg) if t.startswith("Demo.Main"))
         self.assertTrue(header.endswith("…"))
         left, _, right, _ = frame(svg)
-        self.assertLess(len(header) * 8.5, right - left)
+        self.assertLess(len(header) * CHAR_WIDTH, right - left)
 
     def test_everything_stays_inside_the_frame(self):
         cases = {
@@ -86,7 +86,7 @@ class AppChecks:
         value = "'" + "x" * 60 + "'"
         svg = self.app(xml=read("Demo.sys").replace('Value="T#1s"', f'Value="{value}"'))
         label = next(t for t in texts(svg) if t.startswith("TIME#"))
-        self.assertGreaterEqual(block_box(svg, "Tick")[0] - 3 - len(label) * 8.5, frame(svg)[0] + 19.9)
+        self.assertGreaterEqual(block_box(svg, "Tick")[0] - 3 - len(label) * CHAR_WIDTH, frame(svg)[0] + 19.9)
 
     def test_name_filter(self):
         self.assertEqual(list(self.system(read("Demo.sys"), name="Second")), [("app", "Second")])

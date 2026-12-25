@@ -1,7 +1,7 @@
 """System configuration view."""
 import unittest
 
-from common import JsConverter, PythonConverter, SVG, by_class, element, frame, read, texts
+from common import CHAR_WIDTH, JsConverter, PythonConverter, SVG, by_class, element, frame, read, texts
 
 
 def box(svg, element_id):
@@ -23,7 +23,7 @@ class ConfigChecks:
         x, y, width, height = box(self.config(), "device_PLC")
         self.assertEqual((x, y), (75, 167))  # 1000 * 0.15 + one line for the name
         self.assertEqual(height, (17 + 10 + 1) + (3 * 17 + 1) + 2 * 21)
-        self.assertEqual(width, len("RES1:MINI_RES") * 8.5 + 10 + 10)
+        self.assertEqual(width, len("RES1:MINI_RES") * CHAR_WIDTH + 10 + 10)
 
     def test_parameters_in_type_order_then_extra(self):
         svg = self.config()
@@ -68,7 +68,7 @@ class ConfigChecks:
             self.assertGreaterEqual(y, top + 20)
             self.assertLessEqual(x + w, right - 20)
             self.assertLessEqual(y + h, bottom - 20)
-        value_width = len('WSTRING#"localhost:61499"') * 8.5
+        value_width = len('WSTRING#"localhost:61499"') * CHAR_WIDTH
         self.assertGreaterEqual(box(svg, "device_PLC")[0] - 3 - value_width, left + 19.9)
 
     def test_header(self):

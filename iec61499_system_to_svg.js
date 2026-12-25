@@ -566,9 +566,14 @@ function main(argv) {
     const fs = require('fs');
     const path = require('path');
     const usage = 'Usage: node iec61499_system_to_svg.js input.sys [-o dir|file.svg] [--view app|resource|sysconf|all]'
-        + ' [--name NAME] [--type-lib path] [--stdout] [--no-shadow] [--grid] [--settings file.ini]';
+        + ' [--name NAME] [--type-lib path] [--stdout] [--no-shadow] [--grid] [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--version]';
+    if (argv.includes('--version')) {
+        console.log(`iec61499_system_to_svg.js ${net.VERSION}`);
+        return;
+    }
     const args = { typeLibs: [], view: "all", name: null, output: null, showShadow: true, showGrid: false };
-    const takeValue = { "-o": "output", "--output": "output", "--view": "view", "--name": "name", "--settings": "settings" };
+    const takeValue = { "-o": "output", "--output": "output", "--view": "view", "--name": "name", "--settings": "settings",
+        "--font": "font", "--font-italic": "fontItalic", "--font-size": "fontSize" };
     for (let i = 0; i < argv.length; i++) {
         if ((argv[i] in takeValue || argv[i] === "--type-lib") && i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`);
         if (argv[i] in takeValue) args[takeValue[argv[i]]] = argv[++i];
@@ -589,6 +594,9 @@ function main(argv) {
     const defaultIni = path.join(__dirname, 'block_size_settings.ini');
     const iniPath = args.settings || (fs.existsSync(defaultIni) ? defaultIni : null);
     const settings = net.loadBlockSizeSettings(iniPath ? fs.readFileSync(iniPath, 'utf-8') : null);
+    if (args.font) settings.font = args.font;
+    if (args.fontItalic) settings.fontItalic = args.fontItalic;
+    if (args.fontSize) settings.fontSize = parseInt(args.fontSize, 10);
     const inputDir = path.dirname(args.input);
     const library = net.loadTypeLibraryFromDisk([...new Set([...settings.typeLibPaths, ...args.typeLibs])], inputDir);
     const xmlText = fs.readFileSync(args.input, 'utf-8');

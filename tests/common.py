@@ -21,6 +21,7 @@ import iec61499_network_to_svg as net  # noqa: E402
 
 net.PILLOW_AVAILABLE = False  # fixed character width: same layout on every machine and in Node
 
+CHAR_WIDTH = 12 * 0.6  # width of one character without a font
 SVG = "{http://www.w3.org/2000/svg}"
 
 

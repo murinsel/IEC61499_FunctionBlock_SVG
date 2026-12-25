@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from iec61499_network_to_svg import (
+    __version__,
     BlockSizeSettings, Connection, FBInstance, NetworkLayoutEngine, NetworkModel,
     NetworkParser, NetworkSVGRenderer, Port, TypeResolver, _format_parameter_value,
     _truncate_label, _xml_escape, load_block_size_settings, render_network_model,
@@ -580,9 +581,16 @@ def main() -> int:
     parser.add_argument("--no-shadow", action="store_true", help="Disable drop shadow")
     parser.add_argument("--grid", action="store_true", help="Show background grid")
     parser.add_argument("--settings", help="Path to block_size_settings.ini")
+    parser.add_argument("--font", metavar="SPEC", help="CSS font-family stack or font file for regular text")
+    parser.add_argument("--font-italic", metavar="SPEC", help="Same for italic text (default: --font if given)")
+    parser.add_argument("--font-size", type=int, metavar="PX", help="Font size in pixels (default: 12)")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args()
 
     settings = load_block_size_settings(args.settings)
+    settings.font = args.font or settings.font
+    settings.font_italic = args.font_italic or settings.font_italic
+    settings.font_size = args.font_size or settings.font_size
     type_libs = list(dict.fromkeys((settings.type_lib_paths or []) + args.type_lib))
     source = Path(args.input)
     if args.batch and (args.stdout or (args.output or "").lower().endswith(".svg")):

@@ -45,6 +45,18 @@ class CliChecks:
         self.assertIn("6 views", done.stderr)
         self.assertEqual(self.run_cli(FIXTURES / "Demo.sys", "--stdout").returncode, 1)
 
+    def test_version(self):
+        done = self.run_cli("--version")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertRegex(done.stdout, r"iec61499_system_to_svg\.(py|js) \d+\.\d+")
+
+    def test_font_options(self):
+        svg = self.run_cli(FIXTURES / "Demo.sys", "--view", "sysconf", "--stdout", "--font", "monospace",
+                           "--font-size", "10").stdout
+        self.assertIn('font-family="monospace"', svg)
+        self.assertIn('font-size="10"', svg)
+        self.assertNotIn("TGL", svg)
+
     def test_errors_exit_with_one(self):
         for args in ([LIB / "Adder.fbt"], [self.dir / "missing.sys"], [FIXTURES / "Demo.sys", "--name", "Nope"]):
             with self.subTest(args):

@@ -11,6 +11,8 @@
  *   const svg = convertFbtToSvg(xmlString, options);
  */
 
+const VERSION = "1.0.1";
+
 // Advance widths of the type icon letters in TGL 0-17, in em. The letters are
 // placed by their left edge because macOS shifts text-anchor="middle" by 1px.
 const ICON_LETTER_WIDTHS = {A: 0.610, B: 0.603, C: 0.579, S: 0.610, Si: 0.808};
@@ -248,6 +250,24 @@ class SVGRenderer {
         this.FONT_FAMILY_ITALIC = "TGL, 'Times New Roman', Times, serif";
         this.FONT_SIZE = 14;
 
+        // Font overrides. options.font / options.fontItalic are CSS font-family
+        // stacks; they are also what text is measured in, so the computed label
+        // widths match what the renderer will actually draw.
+        if (options.fontSize) {
+            this.FONT_SIZE = options.fontSize;
+        }
+        if (options.font) {
+            this.FONT_FAMILY = options.font;
+            // Italic falls back to the regular family; font-style="italic" in
+            // the markup selects or synthesises the slanted face.
+            if (!options.fontItalic) {
+                this.FONT_FAMILY_ITALIC = options.font;
+            }
+        }
+        if (options.fontItalic) {
+            this.FONT_FAMILY_ITALIC = options.fontItalic;
+        }
+
         // @font-face declarations mapping TGL 0-17 (normal) and TGL 0-16 (italic)
         // to a unified "TGL" family
         this.FONT_FACE_STYLE = `
@@ -265,6 +285,13 @@ class SVGRenderer {
       font-weight: normal;
     }
   </style>`;
+
+        // The @font-face block only maps the TGL family; keep it only while TGL
+        // is still referenced, or it misdirects the renderer.
+        if ((options.font || options.fontItalic) &&
+            !`${this.FONT_FAMILY}${this.FONT_FAMILY_ITALIC}`.toLowerCase().includes('tgl')) {
+            this.FONT_FACE_STYLE = '';
+        }
 
         // Canvas for text measurement
         this._measureCanvas = null;
@@ -378,8 +405,15 @@ class SVGRenderer {
 
         if (this._measureContext) {
             const fontStyle = italic ? 'italic ' : '';
-            // Use sans-serif as fallback for measurement since TGL fonts may not be available
-            this._measureContext.font = `${fontStyle}${fontSize}px 'TGL 0-17_std', 'TGL 0-17', 'Times New Roman', Times, serif`;
+            // Measure in the same family the SVG declares. The TGL default is
+            // spelled out with its _std face names, which the bare "TGL" family
+            // of FONT_FAMILY only resolves through the @font-face block above -
+            // that block does not apply to a measurement canvas.
+            const family = italic ? this.FONT_FAMILY_ITALIC : this.FONT_FAMILY;
+            const measureFamily = (family === "TGL, 'Times New Roman', Times, serif")
+                ? "'TGL 0-17_std', 'TGL 0-17', 'Times New Roman', Times, serif"
+                : family;
+            this._measureContext.font = `${fontStyle}${fontSize}px ${measureFamily}`;
             return this._measureContext.measureText(text).width;
         }
 
@@ -720,6 +754,12 @@ class SVGRenderer {
         );
     }
 
+    _iconLetterWidth(letter, size) {
+        // Advance width of a type icon letter; measured when another font is configured.
+        if (this.FONT_FAMILY.toLowerCase().includes("tgl")) return ICON_LETTER_WIDTHS[letter] * size;
+        return this._measureText(letter, size);
+    }
+
     _renderNameSection(fb) {
         const centerY = this.nameSectionTop + this.NAME_SECTION_HEIGHT / 2;
 
@@ -811,7 +851,7 @@ class SVGRenderer {
           stroke="#FF0000" stroke-width="1.2"/>`;
         } else {
             iconContent = `
-    <text x="${(iconX + (iconW - 12 * ICON_LETTER_WIDTHS[iconLetter]) / 2).toFixed(2)}" y="${centerY + 5}"
+    <text x="${(iconX + (iconW - this._iconLetterWidth(iconLetter, 12)) / 2).toFixed(2)}" y="${centerY + 5}"
           font-family="${this.FONT_FAMILY}" font-size="12" font-weight="bold"
           fill="#000000">${iconLetter}</text>`;
         }
@@ -1289,7 +1329,7 @@ function convertFbtToSvg(xmlString, options = {}) {
 
 // Node.js CLI support
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { convertFbtToSvg, IEC61499Parser, SVGRenderer, FunctionBlock, Port };
+    module.exports = { convertFbtToSvg, IEC61499Parser, SVGRenderer, FunctionBlock, Port, VERSION };
 
     // CLI execution
     if (require.main === module) {
@@ -1297,8 +1337,14 @@ if (typeof module !== 'undefined' && module.exports) {
         const path = require('path');
 
         const args = process.argv.slice(2);
+        if (args.includes('--version')) {
+            console.log(`iec61499_to_svg.js ${VERSION}`);
+            process.exit(0);
+        }
         if (args.length === 0) {
             console.log('Usage: node iec61499_to_svg.js input.fbt [-o output.svg] [--no-comments] [--no-types] [--no-shadow]');
+            console.log('                                  [--font FAMILY] [--font-italic FAMILY] [--font-size PX]');
+            console.log('  --font/--font-italic take a CSS font-family stack, e.g. "Menlo, Consolas, monospace"');
             process.exit(1);
         }
 
@@ -1319,6 +1365,12 @@ if (typeof module !== 'undefined' && module.exports) {
                 options.showTypes = false;
             } else if (args[i] === '--no-shadow') {
                 options.showShadow = false;
+            } else if (args[i] === '--font' && args[i + 1]) {
+                options.font = args[++i];
+            } else if (args[i] === '--font-italic' && args[i + 1]) {
+                options.fontItalic = args[++i];
+            } else if (args[i] === '--font-size' && args[i + 1]) {
+                options.fontSize = parseInt(args[++i], 10);
             }
         }
 

@@ -1,5 +1,9 @@
 # IEC 61499 Function Block to SVG Converter
 
+[![Release](https://img.shields.io/github/v/release/murinsel/IEC61499_FunctionBlock_SVG?label=version)](https://github.com/murinsel/IEC61499_FunctionBlock_SVG/releases/latest)
+[![Python](https://img.shields.io/badge/python-3-blue)](#requirements)
+[![Node.js](https://img.shields.io/badge/node.js-jsdom-green)](#requirements)
+
 Converts IEC 61499 function block XML definitions (`.fbt`, `.adp`, and `.sub` files) and systems (`.sys` files) into SVG graphics styled like the [Eclipse 4diac IDE](https://eclipse.dev/4diac/).
 
 Available as both a **Python** script and a **JavaScript** module (browser + Node.js).
@@ -67,6 +71,9 @@ python3 iec61499_to_svg.py input.fbt --stdout
 
 # Options
 python3 iec61499_to_svg.py input.fbt --no-comments --no-types --no-shadow
+
+# Custom fonts (see "Fonts" below)
+python3 iec61499_to_svg.py input.fbt --font "Menlo" --font-size 12
 ```
 
 #### JavaScript (Browser)
@@ -148,7 +155,7 @@ python3 iec61499_system_to_svg.py /path/to/dir --batch -o out/
 node iec61499_system_to_svg.js Demo.sys -o out/ --type-lib /path/to/type/library
 ```
 
-`--view` takes `app`, `resource`, `sysconf` or `all` (default). `--name` selects one application (`App`) or resource (`Device.Resource`). Without `-o` the files are written next to the input: `<System>.app.<App>.svg`, `<System>.res.<Device>.<Resource>.svg` and `<System>.sysconf.svg`. The type library should also contain the `.res` and `.dev` types. `--stdout`, `--no-shadow`, `--grid` and `--settings` are supported as well.
+`--view` takes `app`, `resource`, `sysconf` or `all` (default). `--name` selects one application (`App`) or resource (`Device.Resource`). Without `-o` the files are written next to the input: `<System>.app.<App>.svg`, `<System>.res.<Device>.<Resource>.svg` and `<System>.sysconf.svg`. The type library should also contain the `.res` and `.dev` types. `--stdout`, `--no-shadow`, `--grid`, `--settings`, `--font`, `--font-italic`, `--font-size` and `--version` work as in the network converter.
 
 In a browser, open `test_iec61499_system_to_svg.html`.
 
@@ -176,7 +183,27 @@ left_right = 0
 ; CLI --type-lib arguments are appended to these paths.
 path = /path/to/your/type/library
 path2 = /path/to/another/library
+
+[Font]
+; Optional. Omit the section to keep the bundled TGL defaults.
+; CLI --font / --font-italic / --font-size override these.
+family = Menlo, Consolas, monospace
+family_italic = Menlo, Consolas, monospace
+size = 12
 ```
+
+### Version
+
+Each converter reports its own version:
+
+```bash
+python3 iec61499_to_svg.py --version
+python3 iec61499_network_to_svg.py --version
+node iec61499_to_svg.js --version
+node iec61499_network_to_svg.js --version
+```
+
+The JavaScript modules also export it as `VERSION`; the Python modules as `__version__`.
 
 ### Requirements
 
@@ -193,6 +220,54 @@ python3 -m unittest discover -s tests
 ## Fonts
 
 The `tgl/` directory contains TGL fonts (technical drawing standard) licensed under the [SIL Open Font License](tgl/Open%20Font%20License.txt). Install `TGL 0-17_std.ttf` (regular) and `TGL 0-16_std.ttf` (italic) for best results.
+
+### Choosing a different font
+
+All four converters accept a regular and an italic font, plus a size. Italic is
+used for type names and the `Event` label; regular for everything else.
+
+| Option | Meaning |
+|---|---|
+| `--font SPEC` | Font for regular text |
+| `--font-italic SPEC` | Font for italic text. Defaults to `--font` when only that is given |
+| `--font-size PX` | Font size. Default 14 (single FB) / 12 (network) |
+
+A `SPEC` is either a **CSS font-family stack**, passed through to the SVG
+untouched so you can supply your own fallbacks:
+
+```bash
+python3 iec61499_to_svg.py input.fbt --font "Menlo, Consolas, monospace" --font-size 12
+node iec61499_to_svg.js  input.fbt --font "Menlo, Consolas, monospace" --font-size 12
+```
+
+or a **path to a font file**, with `#N` selecting a face inside a `.ttc`
+collection. The font's internal family name is then written into the SVG, since
+a filesystem path means nothing to an SVG renderer:
+
+```bash
+python3 iec61499_to_svg.py input.fbt --font "/System/Library/Fonts/Menlo.ttc#0"
+```
+
+The Python converters measure text with Pillow, resolving the first family in
+the stack against the installed system fonts by inspecting each face's family
+*and* slant — so `--font "Menlo"` alone still picks Menlo Italic for italic
+runs. Without Pillow, measurement falls back to a character-count estimate and
+labels may be spaced imprecisely. The JavaScript converters measure with the
+Canvas API and need no extra dependency.
+
+The bundled TGL `@font-face` block is emitted only while a TGL family is still
+referenced; overriding both fonts drops it.
+
+**Matching the Eclipse 4diac IDE.** The IDE draws diagrams in its *Diagram Font*
+(`Preferences → General → Appearance → Colors and Fonts → 4diac IDE`), which
+defaults to a monospace face per platform — Menlo 12 on macOS, Consolas 10 on
+Windows, Monospace 10 on Linux. The IDE derives its coordinate unit from that
+font's metrics, so matching it also aligns the drawing with the geometry stored
+in the `.fbt`/`.sub` files:
+
+```bash
+python3 iec61499_to_svg.py input.fbt --font "Menlo, Consolas, monospace" --font-size 12
+```
 
 ## License
 
