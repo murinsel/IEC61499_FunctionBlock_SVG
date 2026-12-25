@@ -14,3 +14,6 @@ __pycache__/
 
 # Node.js (if used)
 node_modules/
+
+# Node
+node_modules/

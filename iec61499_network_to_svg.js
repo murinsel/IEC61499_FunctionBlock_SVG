@@ -65,6 +65,10 @@ function loadBlockSizeSettings(iniText) {
     return bs;
 }
 
+// Advance widths of the type icon letters in TGL 0-17, in em. The letters are
+// placed by their left edge because macOS shifts text-anchor="middle" by 1px.
+const ICON_LETTER_WIDTHS = {A: 0.610, B: 0.603, C: 0.579, S: 0.610, Si: 0.808};
+
 function _truncateLabel(text, maxLen) {
     if (maxLen <= 0 || text.length <= maxLen) return text;
     return text.substring(0, maxLen) + "\u2026";
@@ -759,6 +763,7 @@ class NetworkLayoutEngine {
         this.TRIANGLE_HEIGHT = 10;
         this.FONT_SIZE = 12;
         this.MARGIN = 60;  // Margin around the diagram for interface ports
+        this.EMPTY_BODY_EXTRA = 10;  // extra height of the lower part when it has no ports
         this.SCALE = 0.15;  // 4diac canvas units → SVG pixels (lineHeight/100 = 15/100)
         this.settings = settings || new BlockSizeSettings();
 
@@ -812,6 +817,7 @@ class NetworkLayoutEngine {
 
         const portRows = numEventRows + numDataRows + numAdapterRows;
         inst.blockHeight = (portRows + 1) * this.PORT_ROW_HEIGHT + this.BLOCK_MARGIN_PX + 2;  // +2 bottom padding
+        if (numDataRows + numAdapterRows === 0) inst.blockHeight += this.EMPTY_BODY_EXTRA;
 
         let shortType = inst.typeName.includes("::") ? inst.typeName.split("::").pop() : inst.typeName;
         shortType = _truncateLabel(shortType, this.settings.maxTypeLabelSize);
@@ -1882,9 +1888,9 @@ class NetworkSVGRenderer {
       <line x1="${cx1}" y1="${dcy}" x2="${cx2}" y2="${dcy}" stroke="#FF0000" stroke-width="1.2"/>`;
         } else {
             iconContent = `
-      <text x="${iconX + iconW / 2}" y="${centerY + 4}"
+      <text x="${(iconX + (iconW - 10 * ICON_LETTER_WIDTHS[iconLetter]) / 2).toFixed(2)}" y="${centerY + 4}"
             font-family="${this.FONT_FAMILY}" font-size="10" font-weight="bold"
-            fill="#000000" text-anchor="middle">${iconLetter}</text>`;
+            fill="#000000">${iconLetter}</text>`;
         }
 
         // Type name text position (after icon)

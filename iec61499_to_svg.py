@@ -21,6 +21,11 @@ except ImportError:
     PILLOW_AVAILABLE = False
 
 
+# Advance widths of the type icon letters in TGL 0-17, in em. The letters are
+# placed by their left edge because macOS shifts text-anchor="middle" by 1px.
+ICON_LETTER_WIDTHS = {"A": 0.610, "B": 0.603, "C": 0.579, "S": 0.610, "Si": 0.808}
+
+
 @dataclass
 class Port:
     """Represents an event or data port."""
@@ -860,9 +865,9 @@ class SVGRenderer:
           stroke="#FF0000" stroke-width="1.2"/>'''
         else:
             icon_content = f'''
-    <text x="{icon_x + icon_w / 2}" y="{center_y + 5}"
+    <text x="{icon_x + (icon_w - 12 * ICON_LETTER_WIDTHS[icon_letter]) / 2:.2f}" y="{center_y + 5}"
           font-family="{self.FONT_FAMILY}" font-size="12" font-weight="bold"
-          fill="#000000" text-anchor="middle">{icon_letter}</text>'''
+          fill="#000000">{icon_letter}</text>'''
 
         return f'''
     <!-- Name Section -->

@@ -89,6 +89,11 @@ def load_block_size_settings(path: str = None) -> BlockSizeSettings:
     return settings
 
 
+# Advance widths of the type icon letters in TGL 0-17, in em. The letters are
+# placed by their left edge because macOS shifts text-anchor="middle" by 1px.
+ICON_LETTER_WIDTHS = {"A": 0.610, "B": 0.603, "C": 0.579, "S": 0.610, "Si": 0.808}
+
+
 def _truncate_label(text: str, max_len: int) -> str:
     """Truncate a label and append '...' if it exceeds max_len characters.
 
@@ -854,6 +859,7 @@ class NetworkLayoutEngine:
     TRIANGLE_HEIGHT = 10
     FONT_SIZE = 12
     MARGIN = 60           # Margin around the diagram for interface ports
+    EMPTY_BODY_EXTRA = 10  # extra height of the lower part when it has no ports
     SCALE = 0.15          # 4diac canvas units → SVG pixels (lineHeight/100 = 15/100)
 
     def __init__(self, settings: BlockSizeSettings = None):
@@ -961,6 +967,8 @@ class NetworkLayoutEngine:
         inst.event_section_height = num_event_rows * self.PORT_ROW_HEIGHT + 4  # +2 top + 2 bottom padding
         inst.data_section_height = (num_data_rows * self.PORT_ROW_HEIGHT + 1) if num_data_rows > 0 else 0  # +1 top padding
         inst.adapter_section_height = num_adapter_rows * self.PORT_ROW_HEIGHT if num_adapter_rows > 0 else 0
+        if num_data_rows + num_adapter_rows == 0:
+            inst.block_height += self.EMPTY_BODY_EXTRA
 
         # Width calculation
         # Instance name is rendered ABOVE the block, so it doesn't constrain block width.
@@ -2208,9 +2216,9 @@ class NetworkSVGRenderer:
             stroke="#FF0000" stroke-width="1.2"/>'''
         else:
             icon_content = f'''
-      <text x="{icon_x + icon_w / 2}" y="{center_y + 4}"
+      <text x="{icon_x + (icon_w - 10 * ICON_LETTER_WIDTHS[icon_letter]) / 2:.2f}" y="{center_y + 4}"
             font-family="{self.FONT_FAMILY}" font-size="10" font-weight="bold"
-            fill="#000000" text-anchor="middle">{icon_letter}</text>'''
+            fill="#000000">{icon_letter}</text>'''
 
         # Type name text position (after icon)
         text_x = icon_x + icon_w + gap_icon_text
