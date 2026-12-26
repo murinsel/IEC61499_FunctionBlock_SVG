@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FBType Name="AnyPass" Comment="Block with generic data ports">
+  <InterfaceList>
+    <EventInputs><Event Name="REQ" Type="Event"/></EventInputs>
+    <InputVars><VarDeclaration Name="IN" Type="ANY"/></InputVars>
+    <OutputVars><VarDeclaration Name="OUT" Type="ANY"/></OutputVars>
+  </InterfaceList>
+  <BasicFB/>
+</FBType>

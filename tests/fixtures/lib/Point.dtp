@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DataType Name="Point" Comment="Nested structure">
+  <StructuredType>
+    <VarDeclaration Name="x" Type="REAL"/>
+    <VarDeclaration Name="names" Type="STRING" ArraySize="0..3"/>
+  </StructuredType>
+</DataType>

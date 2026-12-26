@@ -115,7 +115,7 @@ Renders internal network diagrams of composite FBs and SubApps with FB instances
 # Single file
 python3 iec61499_network_to_svg.py input.fbt -o output.network.svg
 
-# With type library (recommended for correct port ordering)
+# With type library (recommended for correct port ordering and the colors of struct fields)
 python3 iec61499_network_to_svg.py input.fbt -o output.svg --type-lib /path/to/type/library
 
 # With background grid

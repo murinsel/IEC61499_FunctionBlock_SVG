@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DataType Name="Sample" Comment="Structure with simple and nested members">
+  <StructuredType>
+    <VarDeclaration Name="id" Type="INT"/>
+    <VarDeclaration Name="ok" Type="BOOL"/>
+    <VarDeclaration Name="pos" Type="demo::Point"/>
+  </StructuredType>
+</DataType>

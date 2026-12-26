@@ -309,11 +309,11 @@
             let total = 0;
 
             for (const file of files) {
-                if (/\.(fbt|sub|adp|res|dev)$/i.test(file.name)) {
+                if (/\.(fbt|sub|adp|dtp|res|dev)$/i.test(file.name)) {
                     total++;
                     const reader = new FileReader();
                     reader.onload = function(e) {
-                        const name = file.name.replace(/\.(fbt|sub|adp|res|dev)$/i, '');
+                        const name = typeFileKey(file.name);
                         if (/\.(res|dev)$/i.test(file.name)) systemTypeXmls.push(e.target.result);
                         else typeLibXmls[name] = e.target.result;
 

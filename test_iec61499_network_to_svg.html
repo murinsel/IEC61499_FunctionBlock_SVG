@@ -272,11 +272,11 @@
             let total = 0;
 
             for (const file of files) {
-                if (/\.(fbt|sub|adp)$/i.test(file.name)) {
+                if (/\.(fbt|sub|adp|dtp)$/i.test(file.name)) {
                     total++;
                     const reader = new FileReader();
                     reader.onload = function(e) {
-                        const name = file.name.replace(/\.(fbt|sub|adp)$/i, '');
+                        const name = typeFileKey(file.name);
                         typeLibXmls[name] = e.target.result;
 
                         // Also index by relative path with :: separators
@@ -304,7 +304,7 @@
 
             if (total === 0) {
                 document.getElementById('typeLibStatus').textContent =
-                    'No .fbt/.sub/.adp files found in selected folder.';
+                    'No .fbt/.sub/.adp/.dtp files found in selected folder.';
             } else {
                 document.getElementById('typeLibStatus').textContent =
                     `Loading ${total} type definitions...`;

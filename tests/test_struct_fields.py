@@ -1,9 +1,13 @@
 """Struct fields (FB.Port.Field) get their own port below the port they belong to."""
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
-from common import JsConverter, PythonConverter, SVG, block_box, by_class, connection_lines, element, read
+from common import JsConverter, LIB, PythonConverter, SVG, block_box, by_class, connection_lines, element, read
 
 ROW = 17
+INT, BOOL, REAL, STRING, OTHER = "#18519E", "#A3B08F", "#DBB418", "#BD8663", "#3366FF"
 
 
 def network(blocks: str, connections: str = "", interface: str = "") -> str:
@@ -30,6 +34,19 @@ def rows(svg: str, name: str) -> tuple:
         elif float(t.get("x")) == 6:
             left.append(entry)
     return left, right, values
+
+
+def colors(svg: str, name: str) -> dict:
+    """Return label -> color of the port triangle in the same row."""
+    left, right, _ = rows(svg, name)
+    result = {}
+    for polygon in element(svg, f"fb_{name}").iter(SVG + "polygon"):
+        points = [tuple(map(float, p.split(","))) for p in polygon.get("points").split()]
+        side = left if min(x for x, _ in points) == 0 else right
+        middle = sum(y for _, y in points) / 3
+        label = min(side, key=lambda entry: abs(entry[1] - 12 * 0.35 - middle))[0]
+        result[label] = polygon.get("fill")
+    return result
 
 
 def names(entries: list) -> list:
@@ -99,6 +116,29 @@ class StructFieldChecks:
         svg = self.network(network(block("M", {"EXTRA": "1", "IN.id": "5"}) + block("N", x=2300)))
         self.assertEqual(names(rows(svg, "M")[0]), ["REQ", "IN", "IN.id", "K", "EXTRA"])
         self.assertEqual(names(rows(svg, "N")[0]), ["REQ", "IN", "K"])
+
+    def test_field_color_comes_from_the_structure(self):
+        ports = {"IN.id": INT, "IN.ok": BOOL, "IN.pos": OTHER, "IN.pos.x": REAL, "IN.pos.names": STRING, "IN.nope": OTHER}
+        found = colors(self.network(network(block("M", dict.fromkeys(ports, "")))), "M")
+        self.assertEqual({k: v for k, v in found.items() if k in ports}, ports)
+
+    def test_field_color_of_a_generic_port(self):
+        typed = block("M", {"OUT.ok": ""}, "AnyPass").replace("</FB>", '<Attribute Name="DataType" Value="Sample"/></FB>')
+        self.assertEqual(colors(self.network(network(typed)), "M")["OUT.ok"], BOOL)
+
+    def test_connection_color_comes_from_the_structure(self):
+        for field, strokes in (("ok", [BOOL]), ("pos", [OTHER, "#CCD9FF"])):  # a structure is a double line
+            with self.subTest(field):
+                svg = self.network(network(block("M") + block("N", x=2300), link(f"M.OUT.{field}", "N.IN.nope", 100)))
+                self.assertEqual([e.get("stroke") for e in element(svg, "connections").iter(SVG + "polyline")], strokes)
+
+    def test_structure_does_not_hide_a_block_of_the_same_name(self):
+        expected = self.system(read("Demo.sys"))[("app", "Main")]
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copytree(LIB, folder, dirs_exist_ok=True)
+            (Path(folder) / "types").mkdir()
+            shutil.copy(LIB / "Sample.dtp", Path(folder) / "types" / "Adder.DTP")
+            self.assertEqual(self.system(read("Demo.sys"), Path(folder))[("app", "Main")], expected)
 
     def test_link_to_another_resource_at_a_field(self):
         system = read("Demo.sys").replace('Source="Add.OUT" Destination="Far.IN1"',
