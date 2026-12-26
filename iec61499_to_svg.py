@@ -6,7 +6,7 @@ Converts IEC 61499 function block XML definitions (.fbt files) to SVG graphics
 in the style of 4diac IDE.
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 import xml.etree.ElementTree as ET
 import argparse

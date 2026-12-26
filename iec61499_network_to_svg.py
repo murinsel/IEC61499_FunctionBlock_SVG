@@ -8,7 +8,7 @@ diagrams in the style of 4diac IDE's network view.
 Shows FB instances as boxes with event/data/adapter connections routed between them.
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 import xml.etree.ElementTree as ET
 import argparse
