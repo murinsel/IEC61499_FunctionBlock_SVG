@@ -691,22 +691,23 @@ class TypeResolver:
             lib = Path(lib_path)
             if not lib.exists():
                 continue
-            valid_exts = {'.fbt', '.sub', '.adp'}
+            valid_exts = {'.fbt', '.sub', '.adp', '.dtp'}
             for f in lib.rglob('*'):
                 # Case-insensitive extension match: 4diac IDE itself writes some
                 # type files (.SUB, .FBT) with uppercase extensions, which a plain
                 # '*.sub'/'*.fbt' glob silently misses on case-sensitive filesystems.
                 if not f.is_file() or f.suffix.lower() not in valid_exts:
                     continue
-                # Index by filename (without extension)
-                name = f.stem
+                # Index by filename (without extension). Data types keep ".dtp", because
+                # a structure may have the same name as a block.
+                name = f.stem + (".dtp" if f.suffix.lower() == ".dtp" else "")
                 self._file_index[name] = str(f)
                 # Also index by relative path with :: separators
                 try:
                     rel = f.relative_to(lib)
                     # Convert path to :: namespace: iec61499/events/E_SWITCH.fbt → iec61499::events::E_SWITCH
                     parts = list(rel.parts)
-                    parts[-1] = f.stem  # Remove extension
+                    parts[-1] = name
                     qualified = "::".join(parts)
                     self._file_index[qualified] = str(f)
                 except ValueError:
@@ -724,6 +725,7 @@ class TypeResolver:
                 else:
                     self._resolve_instance(inst, model)
             self._add_struct_fields(inst, model)
+            self._set_field_types(inst)
 
     def _add_struct_fields(self, inst: FBInstance, model: NetworkModel):
         """Give struct fields used by parameters and connections (Port.Field) their own ports, like the 4diac IDE."""
@@ -741,6 +743,34 @@ class TypeResolver:
                 name, *path = _split_endpoint(endpoint)
                 if name == inst.name and path and "." in path[0]:
                     _insert_field_ports(ports, path[0])
+
+    def _set_field_types(self, inst: FBInstance):
+        """Look up the types of struct fields in the data types (.dtp); unknown ones stay empty."""
+        for ports in (inst.data_inputs, inst.data_outputs):
+            types = {p.name: p.port_type for p in ports}
+            for port in ports:  # a field always follows the port or field it belongs to
+                parent, _, member = port.name.rpartition(".")
+                if not parent:
+                    continue
+                parent_type = types.get(parent, "")
+                if parent_type.startswith("ANY"):  # generic block: the instance names the structure
+                    parent_type = inst.parameters.get("__DataType__", "")
+                port.port_type = types[port.name] = self._struct_members(parent_type).get(member.lower(), "")
+
+    def _struct_members(self, type_name: str) -> Dict[str, str]:
+        """Return member name (lower case) -> type of a structure."""
+        key = f"{type_name}.dtp"
+        if key not in self._type_cache:
+            members = {}
+            path = self._file_index.get(key) or self._file_index.get(key.split("::")[-1])
+            if path:
+                try:
+                    for var in ET.parse(path).getroot().findall("StructuredType/VarDeclaration"):
+                        members[var.get("Name", "").lower()] = self._build_type_string(var)
+                except (OSError, ET.ParseError):
+                    pass
+            self._type_cache[key] = members
+        return self._type_cache[key]
 
     def _resolve_instance(self, inst: FBInstance, model: NetworkModel):
         """Resolve a single FB/SubApp instance interface."""

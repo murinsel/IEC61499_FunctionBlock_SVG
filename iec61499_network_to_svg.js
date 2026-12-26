@@ -109,6 +109,11 @@ function _truncateLabel(text, maxLen) {
     return text.substring(0, maxLen) + "\u2026";
 }
 
+// Key of a type file in typeLibXmls. Data types keep ".dtp", because a structure may have the same name as a block.
+function typeFileKey(fileName) {
+    return fileName.replace(/\.dtp$/i, ".dtp").replace(/\.(fbt|sub|adp)$/i, "");
+}
+
 // Split Instance.Port or Instance.Port.Field into [instance, port path]; an interface port stays alone.
 function _splitEndpoint(endpoint) {
     const dot = endpoint.indexOf(".");
@@ -525,6 +530,7 @@ class TypeResolver {
                 else this._resolveInstance(inst, model);
             }
             this._addStructFields(inst, model);
+            this._setFieldTypes(inst);
         }
     }
 
@@ -543,6 +549,43 @@ class TypeResolver {
                 if (name === inst.name && path && path.includes(".")) _insertFieldPorts(ports, path);
             }
         }
+    }
+
+    // Look up the types of struct fields in the data types (.dtp); unknown ones stay empty.
+    _setFieldTypes(inst) {
+        for (const ports of [inst.dataInputs, inst.dataOutputs]) {
+            const types = new Map(ports.map(p => [p.name, p.portType]));
+            for (const port of ports) {  // a field always follows the port or field it belongs to
+                const dot = port.name.lastIndexOf(".");
+                if (dot < 0) continue;
+                let parentType = types.get(port.name.slice(0, dot)) || "";
+                // generic block: the instance names the structure
+                if (parentType.startsWith("ANY")) parentType = inst.parameters["__DataType__"] || "";
+                port.portType = this._structMembers(parentType).get(port.name.slice(dot + 1).toLowerCase()) || "";
+                types.set(port.name, port.portType);
+            }
+        }
+    }
+
+    // Return member name (lower case) -> type of a structure.
+    _structMembers(typeName) {
+        const key = `${typeName}.dtp`;
+        if (!this._typeCache[key]) {
+            const members = new Map();
+            const xml = this._typeLibXmls[key] || this._typeLibXmls[key.split("::").pop()];
+            if (xml) {
+                try {
+                    const root = new DOMParser().parseFromString(xml, "text/xml").documentElement;
+                    for (const v of root.querySelectorAll("StructuredType > VarDeclaration")) {
+                        members.set((v.getAttribute("Name") || "").toLowerCase(), this._buildTypeString(v));
+                    }
+                } catch (e) {
+                    members.clear();
+                }
+            }
+            this._typeCache[key] = members;
+        }
+        return this._typeCache[key];
     }
 
     _resolveInstance(inst, model) {
@@ -2471,7 +2514,8 @@ class NetworkSVGRenderer {
  * @param {string} xmlString - The XML content
  * @param {Object} options - Rendering options
  * @param {boolean} options.showShadow - Show drop shadow (default: true)
- * @param {Object} options.typeLibXmls - Map of type name → XML string for type resolution
+ * @param {Object} options.typeLibXmls - Map of type name → XML string for type resolution;
+ *   data types (.dtp) have the key "Name.dtp"
  * @returns {string} SVG content
  */
 function convertNetworkToSvg(xmlString, options = {}) {
@@ -2498,7 +2542,7 @@ function loadTypeLibraryFromDisk(typeLibPaths, inputDir) {
     const path = require('path');
     const typeLibXmls = {};
     const systemTypeXmls = [];
-    const fbTypes = /\.(fbt|sub|adp)$/i;
+    const fbTypes = /\.(fbt|sub|adp|dtp)$/i;
     const systemTypes = /\.(res|dev)$/i;
 
     const walk = (dir, root) => {
@@ -2510,7 +2554,7 @@ function loadTypeLibraryFromDisk(typeLibPaths, inputDir) {
                 systemTypeXmls.push(fs.readFileSync(fullPath, 'utf-8'));
             } else if (fbTypes.test(entry.name)) {
                 const content = fs.readFileSync(fullPath, 'utf-8');
-                const name = entry.name.replace(fbTypes, '');
+                const name = typeFileKey(entry.name);
                 typeLibXmls[name] = content;
                 const parts = path.relative(root, fullPath).split(path.sep);
                 parts[parts.length - 1] = name;
@@ -2523,7 +2567,7 @@ function loadTypeLibraryFromDisk(typeLibPaths, inputDir) {
     }
     if (!typeLibPaths.includes(inputDir)) {
         for (const entry of fs.readdirSync(inputDir, { withFileTypes: true })) {
-            const name = entry.name.replace(fbTypes, '');
+            const name = typeFileKey(entry.name);
             if (fbTypes.test(entry.name) && !typeLibXmls[name]) {
                 typeLibXmls[name] = fs.readFileSync(path.join(inputDir, entry.name), 'utf-8');
             } else if (systemTypes.test(entry.name)) {
@@ -2570,7 +2614,7 @@ if (typeof module !== 'undefined' && module.exports) {
         NetworkParser, TypeResolver, NetworkLayoutEngine, ConnectionRouter, NetworkSVGRenderer,
         NetworkModel, FBInstance, Connection, InterfacePort, Port,
         BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _xmlEscape, _commentLines,
-        renderNetworkModel, loadTypeLibraryFromDisk, VERSION
+        renderNetworkModel, loadTypeLibraryFromDisk, typeFileKey, VERSION
     };
 
     if (require.main === module) {

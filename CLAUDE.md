@@ -78,7 +78,8 @@ TypeResolver indexes `.fbt/.sub/.adp` files by basename and namespace path (`::`
 
 Struct fields (`FB.Port.Field` in parameters and connections) become normal ports below the port they
 belong to, one per level, as in the 4diac IDE (`_add_struct_fields()` / `_addStructFields()`). Their type
-stays empty because `.dtp` files are not read. Always split endpoints with `_split_endpoint()` /
+comes from the `.dtp` files of the type library (key `Name.dtp`, so that a structure cannot hide a block of
+the same name) and stays empty if it is not found. Always split endpoints with `_split_endpoint()` /
 `_splitEndpoint()`, never at every dot. The type cache is shared: copy its port lists before changing them.
 
 ## Key Constants
