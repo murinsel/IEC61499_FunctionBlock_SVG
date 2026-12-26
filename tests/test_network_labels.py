@@ -21,6 +21,17 @@ class LabelChecks:
                                   "<EventConnections>"))
         self.assertIn("A&B", texts(svg))
 
+    def test_parameter_values_are_shown_as_in_the_file(self):
+        for value in ("TRUE", "5", "'/'", "Output_Q1", "INT#5", "T#1s"):
+            with self.subTest(value):
+                svg = self.network(read("lib/Composite.fbt").replace('Name="IN2" Value="5"', f'Name="IN2" Value="{value}"'))
+                shown = [t.text for t in element(svg, "fb_Add").iter(SVG + "text") if float(t.get("x")) < 0]
+                self.assertEqual(shown, [value])
+
+    def test_empty_parameter_value_has_no_label(self):
+        svg = self.network(read("lib/Composite.fbt").replace('Name="IN2" Value="5"', 'Name="IN2" Value=""'))
+        self.assertFalse([t.text for t in element(svg, "fb_Add").iter(SVG + "text") if float(t.get("x")) < 0])
+
     def test_multi_line_comment(self):
         source = ET.fromstring(read("lib/Composite.fbt"))
         source.set("Comment", "\n ".join(LINES))

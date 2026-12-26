@@ -13,7 +13,7 @@
 const isNode = typeof module !== 'undefined' && module.exports;
 const net = isNode ? require('./iec61499_network_to_svg.js') : {
     BlockSizeSettings, FBInstance, NetworkLayoutEngine, NetworkModel, NetworkParser, NetworkSVGRenderer,
-    Port, TypeResolver, _formatParameterValue, _commentLines, _truncateLabel, _xmlEscape, loadBlockSizeSettings, renderNetworkModel
+    Port, TypeResolver, _commentLines, _truncateLabel, _xmlEscape, loadBlockSizeSettings, renderNetworkModel
 };
 
 const DEFAULT_COLOR = "#A0A0A0";
@@ -428,8 +428,7 @@ class SystemConfigRenderer {
 
     _paramText(device, port) {
         if (!(port.name in device.parameters)) return "";
-        const value = net._formatParameterValue(device.parameters[port.name], port.portType);
-        return net._truncateLabel(value, this.settings.maxValueLabelSize);
+        return net._truncateLabel(device.parameters[port.name], this.settings.maxValueLabelSize);
     }
 
     _renderDevice(device, ports, [x, y, w, h]) {

@@ -53,7 +53,7 @@ class StructFieldChecks:
 
     def test_values_are_shown_at_input_fields_only(self):
         left, _, values = rows(self.network(network(block("M", {"OUT.id": "7", "IN.id": "5", "K": "3"}))), "M")
-        self.assertEqual(values, [("5", left[2][1]), ("INT#3", left[3][1])])
+        self.assertEqual(values, [("5", left[2][1]), ("3", left[3][1])])
 
     def test_block_grows_with_the_fields(self):
         plain = block_box(self.network(network(block("M"))), "M")

@@ -19,7 +19,7 @@ from iec61499_theme import THEMES, apply_theme
 from iec61499_network_to_svg import (
     __version__,
     BlockSizeSettings, Connection, FBInstance, NetworkLayoutEngine, NetworkModel,
-    NetworkParser, NetworkSVGRenderer, Port, TypeResolver, _format_parameter_value,
+    NetworkParser, NetworkSVGRenderer, Port, TypeResolver,
     _comment_lines, _truncate_label, _xml_escape, embed_fonts, load_block_size_settings,
     render_network_model,
 )
@@ -421,10 +421,7 @@ class SystemConfigRenderer:
         return width, height
 
     def _param_text(self, device: Device, port: Port) -> str:
-        if port.name not in device.parameters:
-            return ""
-        value = _format_parameter_value(device.parameters[port.name], port.port_type)
-        return _truncate_label(value, self.settings.max_value_label_size)
+        return _truncate_label(device.parameters.get(port.name, ""), self.settings.max_value_label_size)
 
     def _render_device(self, device: Device, ports: List[Port], box: Box) -> str:
         lh = self.LINE_HEIGHT

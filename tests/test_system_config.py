@@ -29,8 +29,8 @@ class ConfigChecks:
         svg = self.config()
         labels = ["".join(t.itertext()) for t in element(svg, "device_PLC").iter(SVG + "text")]
         self.assertEqual([t for t in labels if t in ("MGR_ID", "PRIO", "EXTRA")], ["MGR_ID", "PRIO", "EXTRA"])
-        self.assertIn('WSTRING#"localhost:61499"', labels)
-        self.assertIn('WSTRING#"x"', labels)
+        self.assertIn('"localhost:61499"', labels)
+        self.assertIn('"x"', labels)
         self.assertFalse([t for t in labels if t.startswith("INT#")])
 
     def test_types_without_namespace(self):
@@ -68,7 +68,7 @@ class ConfigChecks:
             self.assertGreaterEqual(y, top + 20)
             self.assertLessEqual(x + w, right - 20)
             self.assertLessEqual(y + h, bottom - 20)
-        value_width = len('WSTRING#"localhost:61499"') * CHAR_WIDTH
+        value_width = len('"localhost:61499"') * CHAR_WIDTH
         self.assertGreaterEqual(box(svg, "device_PLC")[0] - 3 - value_width, left + 19.9)
 
     def test_header(self):
@@ -76,7 +76,7 @@ class ConfigChecks:
 
     def test_missing_device_type(self):
         labels = texts(self.config(lib=None))
-        self.assertIn('WSTRING#"localhost:61499"', labels)
+        self.assertIn('"localhost:61499"', labels)
         self.assertNotIn("PRIO", labels)
         self.assertIn("MINI_DEV", self.warnings)
 

@@ -85,7 +85,7 @@ class AppChecks:
     def test_parameter_values_stay_inside_the_frame(self):
         value = "'" + "x" * 60 + "'"
         svg = self.app(xml=read("Demo.sys").replace('Value="T#1s"', f'Value="{value}"'))
-        label = next(t for t in texts(svg) if t.startswith("TIME#"))
+        label = next(t for t in texts(svg) if t.startswith("'xxx"))
         self.assertGreaterEqual(block_box(svg, "Tick")[0] - 3 - len(label) * CHAR_WIDTH, frame(svg)[0] + 19.9)
 
     def test_name_filter(self):
