@@ -273,21 +273,6 @@ def _truncate_label(text: str, max_len: int) -> str:
     return text[:max_len] + "…"
 
 
-def _format_parameter_value(value: str, port_type: str = "") -> str:
-    """Format an IEC 61131-3 typed literal for display.
-
-    Ensures the value has a type prefix in IEC 61131-3 notation (TYPE#value).
-    If the value already contains a type prefix it is kept as-is.
-    Otherwise the port_type is prepended.
-    Examples: WSTRING#"OK" → WSTRING#"OK", TRUE → BOOL#TRUE, '/' → STRING#'/'
-    Note: Returns plain text (not XML-escaped) so truncation can be applied safely.
-    """
-    # If value already has a type prefix, keep it
-    if '#' not in value and port_type:
-        value = f"{port_type}#{value}"
-    return value
-
-
 def _split_endpoint(endpoint: str) -> List[str]:
     """Split Instance.Port or Instance.Port.Field into [instance, port path]; an interface port stays alone."""
     return endpoint.split(".", 1)
@@ -1679,13 +1664,11 @@ class NetworkLayoutEngine:
         name_overhang = (inst.figure_width - inst.block_width) / 2
         left = inst.render_x - name_overhang
         right = inst.render_x + inst.block_width + name_overhang
-        input_types: Dict[str, str] = {p.name: "Event" for p in inst.event_inputs}
-        input_types.update({p.name: p.port_type for p in inst.data_inputs})
+        input_names = {p.name for p in inst.event_inputs + inst.data_inputs}
         for param_name, param_value in inst.parameters.items():
-            if param_name.startswith("__") or param_name not in input_types or not param_value:
+            if param_name.startswith("__") or param_name not in input_names or not param_value:
                 continue
-            display_value = _format_parameter_value(param_value, input_types[param_name])
-            display_value = _truncate_label(display_value, self.settings.max_value_label_size)
+            display_value = _truncate_label(param_value, self.settings.max_value_label_size)
             # Matches _render_parameter_labels: text-anchor="end" at x=-3
             left = min(left, inst.render_x - 3 - self._measure_text(display_value))
         return left, right
@@ -2753,22 +2736,13 @@ class NetworkSVGRenderer:
             port_y_map[port.name] = y
             y += self.PORT_ROW_HEIGHT
 
-        # Build port name → type lookup
-        port_type_map: Dict[str, str] = {}
-        for port in inst.event_inputs:
-            port_type_map[port.name] = "Event"
-        for port in inst.data_inputs:
-            port_type_map[port.name] = port.port_type
-
         for param_name, param_value in inst.parameters.items():
-            if param_name.startswith("__"):
-                continue  # skip internal keys
+            if param_name.startswith("__") or not param_value:
+                continue  # skip internal keys and empty values
             if param_name not in port_y_map:
                 continue  # parameter port not found
             py = port_y_map[param_name]
-            port_type = port_type_map.get(param_name, "")
-            display_value = _format_parameter_value(param_value, port_type)
-            display_value = _truncate_label(display_value, self.settings.max_value_label_size)
+            display_value = _truncate_label(param_value, self.settings.max_value_label_size)
             display_value = _xml_escape(display_value)
             text_x = -3
             text_y = py + self.FONT_SIZE * 0.35

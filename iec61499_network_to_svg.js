@@ -109,16 +109,6 @@ function _truncateLabel(text, maxLen) {
     return text.substring(0, maxLen) + "\u2026";
 }
 
-function _formatParameterValue(value, portType) {
-    // Ensure IEC 61131-3 typed literal notation (TYPE#value).
-    // If the value already has a type prefix, keep it; otherwise prepend portType.
-    // Returns plain text (not XML-escaped) so truncation can be applied safely.
-    if (!value.includes('#') && portType) {
-        value = portType + '#' + value;
-    }
-    return value;
-}
-
 // Split Instance.Port or Instance.Port.Field into [instance, port path]; an interface port stays alone.
 function _splitEndpoint(endpoint) {
     const dot = endpoint.indexOf(".");
@@ -1337,13 +1327,10 @@ class NetworkLayoutEngine {
         const nameOverhang = (inst.figureWidth - inst.blockWidth) / 2;
         let left = inst.renderX - nameOverhang;
         const right = inst.renderX + inst.blockWidth + nameOverhang;
-        const inputTypes = {};
-        for (const p of inst.eventInputs) inputTypes[p.name] = "Event";
-        for (const p of inst.dataInputs) inputTypes[p.name] = p.portType;
+        const inputNames = new Set([...inst.eventInputs, ...inst.dataInputs].map(p => p.name));
         for (const [paramName, paramValue] of Object.entries(inst.parameters || {})) {
-            if (paramName.startsWith("__") || !(paramName in inputTypes) || !paramValue) continue;
-            let displayValue = _formatParameterValue(paramValue, inputTypes[paramName]);
-            displayValue = _truncateLabel(displayValue, this.settings.maxValueLabelSize);
+            if (paramName.startsWith("__") || !inputNames.has(paramName) || !paramValue) continue;
+            const displayValue = _truncateLabel(paramValue, this.settings.maxValueLabelSize);
             // Matches _renderParameterLabels: text-anchor="end" at x=-3
             left = Math.min(left, inst.renderX - 3 - this._measureText(displayValue));
         }
@@ -2240,18 +2227,11 @@ class NetworkSVGRenderer {
             y += this.PORT_ROW_HEIGHT;
         }
 
-        // Build port name → type lookup
-        const portTypeMap = {};
-        for (const p of inst.eventInputs) portTypeMap[p.name] = "Event";
-        for (const p of inst.dataInputs) portTypeMap[p.name] = p.portType;
-
         for (const [paramName, paramValue] of Object.entries(inst.parameters)) {
-            if (paramName.startsWith("__")) continue;
+            if (paramName.startsWith("__") || !paramValue) continue;
             if (!(paramName in portYMap)) continue;
             const py = portYMap[paramName];
-            const portType = portTypeMap[paramName] || "";
-            let displayValue = _formatParameterValue(paramValue, portType);
-            displayValue = _truncateLabel(displayValue, this.settings.maxValueLabelSize);
+            let displayValue = _truncateLabel(paramValue, this.settings.maxValueLabelSize);
             displayValue = _xmlEscape(displayValue);
             const textX = -3;
             const textY = py + this.FONT_SIZE * 0.35;
@@ -2589,7 +2569,7 @@ if (typeof module !== 'undefined' && module.exports) {
         convertNetworkToSvg, embedFonts,
         NetworkParser, TypeResolver, NetworkLayoutEngine, ConnectionRouter, NetworkSVGRenderer,
         NetworkModel, FBInstance, Connection, InterfacePort, Port,
-        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _formatParameterValue, _xmlEscape, _commentLines,
+        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _xmlEscape, _commentLines,
         renderNetworkModel, loadTypeLibraryFromDisk, VERSION
     };
 

@@ -19,7 +19,6 @@ Python und JavaScript erhalten denselben Funktionsumfang; Ausnahme ist `--batch`
 - Aufgeklappte Sub-Apps und Gruppen. Untypisierte Sub-Apps erscheinen zugeklappt.
 - Dunkles Theme.
 - Graue Default-Werte an offenen Eingängen.
-- Parameter ohne Typ-Präfix. Es bleibt bei der Schreibweise `BOOL#TRUE`.
 - Resources, die ein Device-Typ mitbringt (Firmware-Resources).
 
 ## 2. Schrift und Maßstab
@@ -133,7 +132,7 @@ Die Position aus x/y ist die linke obere Ecke **des Namens**, der Kasten beginnt
 
 - Breite: das Maximum aller Abschnitte. Eckenradius 3, Füllung in Device-Farbe, Schatten wie bei FBs.
 - Trennlinien: Device-Farbe mit HSL-Helligkeit × 0,6, das Gegenstück zu `_lighter_color`.
-- Parameter: Reihenfolge und Typ aus dem Device-Typ (`.dev`), danach weitere aus der `.sys`. Werte werden wie bei FBs formatiert und gekürzt; ohne gesetzten Wert bleibt die Beschriftung leer.
+- Parameter: Reihenfolge und Typ aus dem Device-Typ (`.dev`), danach weitere aus der `.sys`. Werte erscheinen wie in der Datei, also ohne ergänztes Typ-Präfix (so auch in der IDE, geändert am 2026-12-26), und werden wie bei FBs gekürzt; ohne gesetzten Wert bleibt die Beschriftung leer.
 
 ### Link
 
