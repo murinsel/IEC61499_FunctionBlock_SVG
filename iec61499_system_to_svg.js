@@ -575,6 +575,15 @@ function outputName(systemName, view) {
 // Exports and Node.js CLI
 // ===========================================================================
 
+function readLinks(path) {
+    const links = JSON.parse(require('fs').readFileSync(path, 'utf-8'));
+    const isLink = l => typeof l?.source === "string" && typeof l?.target === "string";
+    if (!Array.isArray(links) || !links.every(isLink)) {
+        throw new Error(`${path}: expected a list of links with source and target`);
+    }
+    return links;
+}
+
 function main(argv) {
     const fs = require('fs');
     const path = require('path');
@@ -615,7 +624,7 @@ function main(argv) {
     const inputDir = path.dirname(args.input);
     const library = net.loadTypeLibraryFromDisk([...new Set([...settings.typeLibPaths, ...args.typeLibs])], inputDir);
     const xmlText = fs.readFileSync(args.input, 'utf-8');
-    const links = args.linksFile ? JSON.parse(fs.readFileSync(args.linksFile, 'utf-8')) : [];
+    const links = args.linksFile ? readLinks(args.linksFile) : [];
     const views = convertSystemToSvgs(xmlText, { ...args, ...library, settings, links });
     if (args.embedFont) views.forEach(view => { view.svg = net.embedFonts(view.svg); });
     const { applyTheme } = require('./iec61499_theme.js');

@@ -568,10 +568,18 @@ def output_name(system_name: str, view: SystemView) -> str:
 # CLI
 # ===========================================================================
 
+def read_links(path: str) -> List[dict]:
+    links = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(links, list) or not all(
+            isinstance(link, dict) and all(isinstance(link.get(end), str) for end in ("source", "target")) for link in links):
+        raise ValueError(f"{path}: expected a list of links with source and target")
+    return links
+
+
 def convert_file(path: Path, args, settings: BlockSizeSettings, type_libs: List[str]):
     libs = type_libs + [str(path.parent)] if str(path.parent) not in type_libs else type_libs
     text = path.read_bytes()
-    links = json.loads(Path(args.links).read_text(encoding="utf-8")) if args.links else []
+    links = read_links(args.links) if args.links else []
     views = convert_system_to_svgs(text, libs, args.view, args.name, settings, not args.no_shadow, args.grid,
                                    links)
     if args.embed_font:

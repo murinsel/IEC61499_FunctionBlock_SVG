@@ -100,7 +100,8 @@ class LinkCli(unittest.TestCase):
     def test_links_from_a_file_in_every_theme(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "links.json"
-            path.write_text(json.dumps(LINKS), encoding="utf-8")
+            # Black has a dark counterpart; the color of a link has to stay as given.
+            path.write_text(json.dumps([{**LINKS[0], "color": "#000000"}]), encoding="utf-8")
             for command in self.commands:
                 for theme in ("light", "dark", "auto"):
                     done = subprocess.run([*command, str(FIXTURES / "Demo.sys"), "--view", "app", "--name", "Main", "--stdout",
@@ -108,7 +109,19 @@ class LinkCli(unittest.TestCase):
                                           capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
                     self.assertEqual(done.returncode, 0, done.stderr)
                     band = element(done.stdout, "links").find(SVG + "path")
-                    self.assertEqual(band.get("stroke"), "#2E9E6B", (command, theme))
+                    self.assertEqual((band.get("stroke"), band.get("data-theme")), ("#000000", "fixed"), (command, theme))
+
+    def test_a_file_that_is_no_list_of_links(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "links.json"
+            for content in ('{"source": "Main.Tick"}', '[{"source": "Main.Tick"}]', '["Main.Tick"]', '[null]'):
+                path.write_text(content, encoding="utf-8")
+                for command in self.commands:
+                    done = subprocess.run([*command, str(FIXTURES / "Demo.sys"), "--stdout", "--view", "app", "--name", "Main",
+                                           "--links", str(path)], capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
+                    self.assertNotEqual(done.returncode, 0, (command, content))
+                    self.assertIn("links.json: expected a list of links with source and target", done.stderr)
+                    self.assertNotIn("Traceback", done.stderr)
 
 
 if __name__ == "__main__":
