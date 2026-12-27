@@ -186,6 +186,8 @@ node iec61499_system_to_svg.js Demo.sys -o out/ --type-lib /path/to/type/library
 
 `--view` takes `app`, `resource`, `sysconf` or `all` (default). `--name` selects one application (`App`) or resource (`Device.Resource`). Without `-o` the files are written next to the input: `<System>.app.<App>.svg`, `<System>.res.<Device>.<Resource>.svg` and `<System>.sysconf.svg`. The type library should also contain the `.res` and `.dev` types. `--stdout`, `--no-shadow`, `--grid`, `--settings`, `--font`, `--font-italic`, `--font-size` and `--version` work as in the network converter.
 
+**Shortened texts:** names, types and values that are too long end with "…"; viewers show the full text under the pointer (`<title>`). The limits are in `block_size_settings.ini`.
+
 **Groups:** the frames of the 4diac IDE around blocks are drawn as in the IDE, with their name and comment.
 
 **Links:** data can also flow between two blocks without a connection, for example by an address between two resources. `--links FILE` draws them in the application views as wide, pale bands behind the blocks. They are not dashed, because the 4diac IDE marks connections that cannot be fulfilled that way. The file is a JSON list; `label` and `color` are optional:

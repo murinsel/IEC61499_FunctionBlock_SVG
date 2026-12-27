@@ -21,7 +21,7 @@ from iec61499_network_to_svg import (
     __version__,
     BlockSizeSettings, Connection, FBInstance, NetworkLayoutEngine, NetworkModel,
     NetworkParser, NetworkSVGRenderer, Port, TypeResolver,
-    _comment_lines, _truncate_label, _xml_escape, embed_fonts, load_block_size_settings,
+    _comment_lines, _short_text, _truncate_label, _xml_escape, embed_fonts, load_block_size_settings,
     render_network_model,
 )
 
@@ -387,14 +387,14 @@ class SystemConfigRenderer:
         self.shadow = ' filter="url(#dropShadow)"' if show_shadow else ""
 
     def _text(self, x: float, y: float, text: str, anchor: str = "start",
-              italic: bool = False, bold: bool = False, fixed: bool = False) -> str:
+              italic: bool = False, bold: bool = False, fixed: bool = False, max_len: int = 0) -> str:
         """Fixed text keeps its color in the dark theme because it stands on a color from the file."""
         family = self.renderer.FONT_FAMILY_ITALIC if italic else self.renderer.FONT_FAMILY
         weight = ' font-weight="bold"' if bold else ""
         keep = ' data-theme="fixed"' if fixed else ""
         return (f'<text x="{x:.1f}" y="{y + self.renderer.FONT_SIZE * 0.35:.1f}" font-family="{family}"'
                 f' font-size="{self.renderer.FONT_SIZE}"{weight} fill="#000000" text-anchor="{anchor}"{keep}>'
-                f'{_xml_escape(text)}</text>')
+                f'{_short_text(text, max_len)}</text>')
 
     def _width(self, text: str, italic: bool = False) -> float:
         return self.layout._measure_text(text, italic=italic)
@@ -457,9 +457,9 @@ class SystemConfigRenderer:
             parts.append(f'<polygon points="{x:.1f},{mid - 5:.1f} {x + 5:.1f},{mid:.1f} {x:.1f},{mid + 5:.1f}"'
                          f' fill="{color}" data-theme="fixed"/>')
             parts.append(self._text(x + 6, mid, port.name, fixed=True))
-            value = self._param_text(device, port)
+            value = device.parameters.get(port.name)
             if value:
-                parts.append(self._text(x - 3, mid, value, "end"))
+                parts.append(self._text(x - 3, mid, value, "end", max_len=self.settings.max_value_label_size))
             cur += lh
         parts.append(f'<line x1="{x:.1f}" y1="{cur + 0.5:.1f}" x2="{x + w:.1f}" y2="{cur + 0.5:.1f}" {line}')
         cur += 1

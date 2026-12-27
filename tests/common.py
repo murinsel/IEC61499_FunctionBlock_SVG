@@ -111,8 +111,18 @@ def element(svg: str, element_id: str) -> ET.Element:
     return next(e for e in ET.fromstring(svg).iter() if e.get("id") == element_id)
 
 
+def titles(svg: str) -> dict:
+    """Shortened texts and what they stand for."""
+    found = {}
+    for e in ET.fromstring(svg).iter(SVG + "text"):
+        if e.find(SVG + "title") is not None:
+            found[e.text] = e.find(SVG + "title").text
+    return found
+
+
 def texts(svg: str) -> list:
-    return ["".join(e.itertext()) for e in ET.fromstring(svg).iter(SVG + "text")]
+    return ["".join(part for child in e.iter() if child.tag != SVG + "title" for part in ([child.text or ""] + [c.tail or "" for c in child]))
+            for e in ET.fromstring(svg).iter(SVG + "text")]
 
 
 def connection_lines(svg: str) -> list:

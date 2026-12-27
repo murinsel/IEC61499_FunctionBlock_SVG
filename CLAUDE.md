@@ -62,6 +62,8 @@ Input XML → Parser → Data Model → Type Resolver (network only) → Layout 
 ### System pipeline
 `SystemParser.parse()` → `SystemModel` → `NetworkViewBuilder` builds one `NetworkModel` per application or resource → `render_network_model()`. `SystemConfigRenderer` draws devices and segments. Mapped blocks in resource views have the internal name `App/FB`; `display_name` holds the label.
 
+Text that may be shortened goes through `_shortText()` / `_short_text()`, which adds the full text as `<title>`; measuring uses `_truncateLabel()` / `_truncate_label()`.
+
 A `<Group>` becomes `NetworkModel.groups`. Its blocks have their position from the corner of the area below its head (`headHeight` / `head_height`, one line per line of the comment) and one line from its left side; the parser turns that into the position in the network. Drawn like `GroupFigure` of the IDE, behind links and connections.
 
 `links` (application views only) become `NetworkModel.links`: bands from notch to notch (`link_curve()` / `linkCurve()`), drawn before the connections, their labels after the blocks. Their colors come from the caller and carry `data-theme="fixed"`.

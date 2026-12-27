@@ -109,6 +109,12 @@ function _truncateLabel(text, maxLen) {
     return text.substring(0, maxLen) + "\u2026";
 }
 
+// Content of a <text>. A shortened one has the full text as its title: viewers show it under the pointer.
+function _shortText(text, maxLen, full = text) {
+    const short = _truncateLabel(text, maxLen);
+    return _xmlEscape(short) + (short === text ? "" : `<title>${_xmlEscape(full)}</title>`);
+}
+
 // Key of a type file in typeLibXmls. Data types keep ".dtp", because a structure may have the same name as a block.
 function typeFileKey(fileName) {
     return fileName.replace(/\.dtp$/i, ".dtp").replace(/\.(fbt|sub|adp)$/i, "");
@@ -2274,7 +2280,8 @@ class NetworkSVGRenderer {
     _renderNameSection(inst) {
         const centerY = inst.nameSectionTop + (inst.nameSectionBottom - inst.nameSectionTop) / 2;
         const w = inst.blockWidth;
-        const shortType = _truncateLabel(inst.typeName.includes("::") ? inst.typeName.split("::").pop() : inst.typeName, this.settings.maxTypeLabelSize);
+        const localType = inst.typeName.split("::").pop();
+        const shortType = _truncateLabel(localType, this.settings.maxTypeLabelSize);
 
         let iconLetter;
         if (inst.fbType === "Adapter") iconLetter = "A";
@@ -2337,7 +2344,7 @@ class NetworkSVGRenderer {
             fill="#87CEEB" stroke="#1565C0" stroke-width="1"/>${iconContent}
       <text x="${textX}" y="${centerY + 4}"
             font-family="${this.FONT_FAMILY_ITALIC}" font-size="${this.FONT_SIZE}"
-            fill="#000000">${_xmlEscape(shortType)}</text>`;
+            fill="#000000">${_shortText(localType, this.settings.maxTypeLabelSize, inst.typeName)}</text>`;
     }
 
     _miniFbPath(x, y, w, h) {
@@ -2448,8 +2455,7 @@ class NetworkSVGRenderer {
             if (paramName.startsWith("__") || !paramValue) continue;
             if (!(paramName in portYMap)) continue;
             const py = portYMap[paramName];
-            let displayValue = _truncateLabel(paramValue, this.settings.maxValueLabelSize);
-            displayValue = _xmlEscape(displayValue);
+            const displayValue = _shortText(paramValue, this.settings.maxValueLabelSize);
             const textX = -3;
             const textY = py + this.FONT_SIZE * 0.35;
             parts.push(
@@ -2488,7 +2494,7 @@ class NetworkSVGRenderer {
         const triPts = `${triX},${triY - th/2} ${triX + tw},${triY} ${triX},${triY + th/2}`;
         const textX = triX + tw + 1;
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
+        const displayName = _shortText(port.name, this.settings.maxPinLabelSize);
         return `      <polygon points="${triPts}" fill="${color}"/>
       <text x="${textX}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000">${displayName}</text>`;
@@ -2500,7 +2506,7 @@ class NetworkSVGRenderer {
         const triX = blockWidth - tw;  // tip at right FB border
         const triPts = `${triX},${triY - th/2} ${triX + tw},${triY} ${triX},${triY + th/2}`;
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
+        const displayName = _shortText(port.name, this.settings.maxPinLabelSize);
         return `      <polygon points="${triPts}" fill="${color}"/>
       <text x="${triX - 1}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000" text-anchor="end">${displayName}</text>`;
@@ -2515,7 +2521,7 @@ class NetworkSVGRenderer {
         const pathD = `M ${rx} ${ry} L ${ns} ${ry} L ${ns} ${ry + nd} L ${ns + nw} ${ry + nd} L ${ns + nw} ${ry} L ${rx + rw} ${ry} L ${rx + rw} ${ry + rh} L ${ns + nw} ${ry + rh} L ${ns + nw} ${ry + rh - nd} L ${ns} ${ry + rh - nd} L ${ns} ${ry + rh} L ${rx} ${ry + rh} Z`;
 
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
+        const displayName = _shortText(port.name, this.settings.maxPinLabelSize);
         return `      <path d="${pathD}" fill="none" stroke="${this.ADAPTER_PORT_COLOR}" stroke-width="1"/>
       <text x="${rx + rw + 3}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000">${displayName}</text>`;
@@ -2530,7 +2536,7 @@ class NetworkSVGRenderer {
         const pathD = `M ${rx} ${ry} L ${ns} ${ry} L ${ns} ${ry + nd} L ${ns + nw} ${ry + nd} L ${ns + nw} ${ry} L ${rx + rw} ${ry} L ${rx + rw} ${ry + rh} L ${ns + nw} ${ry + rh} L ${ns + nw} ${ry + rh - nd} L ${ns} ${ry + rh - nd} L ${ns} ${ry + rh} L ${rx} ${ry + rh} Z`;
 
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
+        const displayName = _shortText(port.name, this.settings.maxPinLabelSize);
         return `      <path d="${pathD}" fill="${this.ADAPTER_PORT_COLOR}"/>
       <text x="${rx - 3}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000" text-anchor="end">${displayName}</text>`;
@@ -2595,7 +2601,7 @@ class NetworkSVGRenderer {
 
         const tw = this.TRIANGLE_WIDTH, th = this.TRIANGLE_HEIGHT;
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(ip.name, this.settings.maxInterfaceBarSize));
+        const displayName = _shortText(ip.name, this.settings.maxInterfaceBarSize);
 
         // Adapter ports use socket/plug symbols
         if (ip.category === "adapter") {
@@ -2789,7 +2795,7 @@ if (typeof module !== 'undefined' && module.exports) {
         convertNetworkToSvg, embedFonts,
         NetworkParser, TypeResolver, NetworkLayoutEngine, ConnectionRouter, NetworkSVGRenderer,
         NetworkModel, FBInstance, Connection, InterfacePort, Port,
-        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _xmlEscape, _commentLines,
+        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _shortText, _xmlEscape, _commentLines,
         renderNetworkModel, loadTypeLibraryFromDisk, typeFileKey, VERSION
     };
 

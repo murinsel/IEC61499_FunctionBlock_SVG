@@ -273,6 +273,12 @@ def _truncate_label(text: str, max_len: int) -> str:
     return text[:max_len] + "…"
 
 
+def _short_text(text: str, max_len: int, full: str = "") -> str:
+    """Content of a <text>. A shortened one has the full text as its title: viewers show it under the pointer."""
+    short = _truncate_label(text, max_len)
+    return _xml_escape(short) + ("" if short == text else f"<title>{_xml_escape(full or text)}</title>")
+
+
 def _split_endpoint(endpoint: str) -> List[str]:
     """Split Instance.Port or Instance.Port.Field into [instance, port path]; an interface port stays alone."""
     return endpoint.split(".", 1)
@@ -2719,8 +2725,8 @@ class NetworkSVGRenderer:
         w = inst.block_width
 
         # Short type name (after last ::), truncated per settings
-        short_type = inst.type_name.split("::")[-1] if "::" in inst.type_name else inst.type_name
-        short_type = _truncate_label(short_type, self.settings.max_type_label_size)
+        local_type = inst.type_name.split("::")[-1]
+        short_type = _truncate_label(local_type, self.settings.max_type_label_size)
 
         # FB type icon letter
         if inst.fb_type == "Adapter":
@@ -2815,7 +2821,7 @@ class NetworkSVGRenderer:
             fill="#87CEEB" stroke="#1565C0" stroke-width="1"/>{icon_content}
       <text x="{text_x}" y="{center_y + 4}"
             font-family="{self.FONT_FAMILY_ITALIC}" font-size="{self.FONT_SIZE}"
-            fill="#000000">{_xml_escape(short_type)}</text>'''
+            fill="#000000">{_short_text(local_type, self.settings.max_type_label_size, inst.type_name)}</text>'''
 
     @staticmethod
     def _mini_fb_path(x: float, y: float, w: float, h: float) -> str:
@@ -2950,8 +2956,7 @@ class NetworkSVGRenderer:
             if param_name not in port_y_map:
                 continue  # parameter port not found
             py = port_y_map[param_name]
-            display_value = _truncate_label(param_value, self.settings.max_value_label_size)
-            display_value = _xml_escape(display_value)
+            display_value = _short_text(param_value, self.settings.max_value_label_size)
             text_x = -3
             text_y = py + self.FONT_SIZE * 0.35
             parts.append(
@@ -2993,7 +2998,7 @@ class NetworkSVGRenderer:
         text_x = tri_x + tw + 1
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
+        display_name = _short_text(port.name, self.settings.max_pin_label_size)
         return f'''      <polygon points="{tri_points}" fill="{color}"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000">{display_name}</text>'''
@@ -3009,7 +3014,7 @@ class NetworkSVGRenderer:
         text_x = tri_x - 1
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
+        display_name = _short_text(port.name, self.settings.max_pin_label_size)
         return f'''      <polygon points="{tri_points}" fill="{color}"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000" text-anchor="end">{display_name}</text>'''
@@ -3043,7 +3048,7 @@ class NetworkSVGRenderer:
         text_x = rect_x + rect_w + 3
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
+        display_name = _short_text(port.name, self.settings.max_pin_label_size)
         return f'''      <path d="{path_d}" fill="none" stroke="{self.ADAPTER_PORT_COLOR}" stroke-width="1"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000">{display_name}</text>'''
@@ -3077,7 +3082,7 @@ class NetworkSVGRenderer:
         text_x = rect_x - 3
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
+        display_name = _short_text(port.name, self.settings.max_pin_label_size)
         return f'''      <path d="{path_d}" fill="{self.ADAPTER_PORT_COLOR}"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000" text-anchor="end">{display_name}</text>'''
@@ -3182,7 +3187,7 @@ class NetworkSVGRenderer:
 
         tw = self.TRIANGLE_WIDTH
         th = self.TRIANGLE_HEIGHT
-        display_name = _xml_escape(_truncate_label(ip.name, self.settings.max_interface_bar_size))
+        display_name = _short_text(ip.name, self.settings.max_interface_bar_size)
         text_y = y + self.FONT_SIZE * 0.35  # vertically center text with symbol
 
         # Adapter ports use socket/plug symbols

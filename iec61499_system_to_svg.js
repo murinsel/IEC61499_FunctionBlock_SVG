@@ -390,11 +390,11 @@ class SystemConfigRenderer {
     }
 
     // Fixed text keeps its color in the dark theme because it stands on a color from the file.
-    _text(x, y, text, { anchor = "start", italic = false, bold = false, fixed = false } = {}) {
+    _text(x, y, text, { anchor = "start", italic = false, bold = false, fixed = false, maxLen = 0 } = {}) {
         const r = this.renderer;
         return `<text x="${x.toFixed(1)}" y="${(y + r.FONT_SIZE * 0.35).toFixed(1)}"`
             + ` font-family="${italic ? r.FONT_FAMILY_ITALIC : r.FONT_FAMILY}" font-size="${r.FONT_SIZE}"`
-            + `${bold ? ' font-weight="bold"' : ""} fill="#000000" text-anchor="${anchor}"${fixed ? ' data-theme="fixed"' : ""}>${net._xmlEscape(text)}</text>`;
+            + `${bold ? ' font-weight="bold"' : ""} fill="#000000" text-anchor="${anchor}"${fixed ? ' data-theme="fixed"' : ""}>${net._shortText(text, maxLen)}</text>`;
     }
 
     _width(text, italic = false) {
@@ -462,8 +462,8 @@ class SystemConfigRenderer {
             parts.push(`<polygon points="${x.toFixed(1)},${(mid - 5).toFixed(1)} ${(x + 5).toFixed(1)},${mid.toFixed(1)} ${x.toFixed(1)},${(mid + 5).toFixed(1)}"`
                 + ` fill="${this.renderer._getPortColor(port.portType)}" data-theme="fixed"/>`);
             parts.push(this._text(x + 6, mid, port.name, { fixed: true }));
-            const value = this._paramText(device, port);
-            if (value) parts.push(this._text(x - 3, mid, value, { anchor: "end" }));
+            const value = device.parameters[port.name];
+            if (value) parts.push(this._text(x - 3, mid, value, { anchor: "end", maxLen: this.settings.maxValueLabelSize }));
             cur += lh;
         }
         parts.push(line(cur));
