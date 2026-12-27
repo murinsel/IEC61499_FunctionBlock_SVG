@@ -405,6 +405,7 @@ class InterfacePort:
     port_type: str = ""
     direction: str = "input"     # "input" (left) or "output" (right)
     category: str = "data"       # "event", "data", or "adapter"
+    initial_value: str = ""      # set by the type
     render_x: float = 0
     render_y: float = 0
 
@@ -441,6 +442,7 @@ class NetworkModel:
     groups: List[Group] = field(default_factory=list)
     connections: List[Connection] = field(default_factory=list)
     interface_ports: List[InterfacePort] = field(default_factory=list)
+    interface_values: List[Tuple[str, str, bool]] = field(default_factory=list)  # see _interface_values
     # Sidebar geometry (set by layout engine)
     input_sidebar_width: float = 0
     output_sidebar_width: float = 0
@@ -454,6 +456,18 @@ class NetworkModel:
     canvas_origin_y: float = 0   # pixel y corresponding to canvas y=0
     extra_svg: str = ""          # pre-rendered content drawn inside the frame
     links: List[dict] = field(default_factory=list)  # source, target, label, color: instance names, drawn as bands
+
+
+def _interface_values(model: NetworkModel, instance: dict) -> List[Tuple[str, str, bool]]:
+    """_input_values for a type that is shown as the inside of one instance.
+
+    `instance` holds the values set at it, "parameters", and the names of its inputs with a connection, "connected".
+    """
+    def inputs(category: str) -> list:
+        return [p for p in model.interface_ports if p.direction == "input" and p.category == category]
+    outside = FBInstance(name="", event_inputs=inputs("event"), data_inputs=inputs("data"),
+                         parameters=instance.get("parameters", {}), connected_inputs=set(instance.get("connected", ())))
+    return _input_values(outside)
 
 
 # ===========================================================================
@@ -554,7 +568,8 @@ class NetworkParser:
                     name=var.get("Name", ""),
                     port_type=var.get("Type", ""),
                     direction="input",
-                    category="data"
+                    category="data",
+                    initial_value=var.get("InitialValue", "")
                 ))
 
         # Data outputs
@@ -616,7 +631,8 @@ class NetworkParser:
                     name=var.get("Name", ""),
                     port_type=var.get("Type", ""),
                     direction="input",
-                    category="data"
+                    category="data",
+                    initial_value=var.get("InitialValue", "")
                 ))
 
         # Data outputs
@@ -2445,6 +2461,10 @@ class NetworkSVGRenderer:
 
         # Get diagram bounds
         min_x, min_y, max_x, max_y = layout.get_diagram_bounds(model)
+        # The values of the instance stand left of the frame.
+        values = model.interface_values if model.input_sidebar_rect else []
+        min_x = min([min_x] + [model.input_sidebar_rect[0] - 3 - self._measure_text(
+            _truncate_label(value, self.settings.max_value_label_size)) for _, value, _ in values])
         padding = 7
         vb_x = min_x - padding
         vb_y = min_y - padding
@@ -2598,8 +2618,13 @@ class NetworkSVGRenderer:
         # Render interface ports
         parts.append('  <g id="interface_ports">')
         for ip in model.interface_ports:
-            parts.append(self._render_interface_port(ip, model))
+            parts.append(self._port_group(ip, self._render_interface_port(ip, model)))
         parts.append('  </g>')
+        if values:
+            parts.append('  <g id="interface_values">')
+            for name, value, is_default in values:
+                parts.append(self._render_value(value, is_default, model.input_sidebar_rect[0] - 3, interface_map[name].render_y))
+            parts.append('  </g>')
 
         # Render FB instance blocks (on top of connections)
         parts.append('  <g id="instances">')
@@ -2723,7 +2748,7 @@ class NetworkSVGRenderer:
         y = inst.render_y
 
         element_id = _xml_escape(inst.name.replace("/", "."))
-        parts.append(f'    <g id="fb_{element_id}" transform="translate({x:.1f}, {y:.1f})">')
+        parts.append(f'    <g id="fb_{element_id}" data-type="{_xml_escape(inst.type_name)}" transform="translate({x:.1f}, {y:.1f})">')
 
         # Block outline
         parts.append(self._render_block_outline(inst))
@@ -3031,17 +3056,15 @@ class NetworkSVGRenderer:
             y += self.PORT_ROW_HEIGHT
 
         for name, value, is_default in values:
-            py = port_y_map[name]
-            display_value = _short_text(value, self.settings.max_value_label_size)
-            style = f' fill="{DEFAULT_VALUE_COLOR}"' if is_default else ' fill="#000000"'
-            text_x = -3
-            text_y = py + self.FONT_SIZE * 0.35
-            parts.append(
-                f'      <text x="{text_x}" y="{text_y:.1f}"'
-                f' font-family="{self.FONT_FAMILY_ITALIC if is_default else self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"'
-                f'{style} text-anchor="end">{display_value}</text>')
+            parts.append(self._render_value(value, is_default, -3, port_y_map[name]))
 
         return "\n".join(parts)
+
+    def _render_value(self, value: str, is_default: bool, x: float, y: float) -> str:
+        return (f'      <text x="{x}" y="{y + self.FONT_SIZE * 0.35:.1f}"'
+                f' font-family="{self.FONT_FAMILY_ITALIC if is_default else self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"'
+                f' fill="{DEFAULT_VALUE_COLOR if is_default else "#000000"}"'
+                f' text-anchor="end">{_short_text(value, self.settings.max_value_label_size)}</text>')
 
     def _render_adapter_ports(self, inst: FBInstance) -> str:
         if not inst.sockets and not inst.plugs:
@@ -3405,7 +3428,8 @@ def convert_network_to_svg(xml_source, output_path: str = None,
                            show_grid: bool = False,
                            settings: BlockSizeSettings = None,
                            embed_font: bool = False,
-                           theme: str = "light") -> str:
+                           theme: str = "light",
+                           instance: dict = None) -> str:
     """Convert an IEC 61499 network XML to SVG.
 
     Args:
@@ -3416,6 +3440,7 @@ def convert_network_to_svg(xml_source, output_path: str = None,
         settings: Block size settings (default: load from block_size_settings.ini)
         embed_font: Write the bundled TGL fonts into the SVG
         theme: "light", "dark" or "auto" (follows the viewer)
+        instance: Shows the type as the inside of one instance, with its values: see _interface_values
 
     Returns:
         SVG string
@@ -3426,6 +3451,8 @@ def convert_network_to_svg(xml_source, output_path: str = None,
     # Parse
     parser = NetworkParser()
     model = parser.parse(xml_source)
+    if instance is not None:
+        model.interface_values = _interface_values(model, instance)
 
     # Resolve types
     if isinstance(type_lib, list):

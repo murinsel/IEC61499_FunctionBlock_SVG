@@ -191,6 +191,18 @@ function _inputValues(inst) {
     return values;
 }
 
+// The same for the inputs of a type that is shown as the inside of one instance: { parameters, connected }, the values
+// set at it and the names of its inputs with a connection.
+function _interfaceValues(model, { parameters = {}, connected = [] }) {
+    const outside = new FBInstance("");
+    const inputs = category => model.interfacePorts.filter(p => p.direction === "input" && p.category === category);
+    outside.eventInputs = inputs("event");
+    outside.dataInputs = inputs("data");
+    outside.parameters = parameters;
+    outside.connectedInputs = new Set(connected);
+    return _inputValues(outside);
+}
+
 class FBInstance {
     constructor(name, typeName = "", x = 0, y = 0) {
         this.name = name;
@@ -247,11 +259,12 @@ class Connection {
 }
 
 class InterfacePort {
-    constructor(name, portType = "", direction = "input", category = "data") {
+    constructor(name, portType = "", direction = "input", category = "data", initialValue = "") {
         this.name = name;
         this.portType = portType;
         this.direction = direction;
         this.category = category;
+        this.initialValue = initialValue;  // set by the type
         this.renderX = 0;
         this.renderY = 0;
     }
@@ -388,7 +401,7 @@ class NetworkParser {
                 model.interfacePorts.push(new InterfacePort(
                     v.getAttribute("Name") || "",
                     v.getAttribute("Type") || "",
-                    "input", "data"
+                    "input", "data", v.getAttribute("InitialValue") || ""
                 ));
             }
         }
@@ -452,7 +465,7 @@ class NetworkParser {
                 model.interfacePorts.push(new InterfacePort(
                     v.getAttribute("Name") || "",
                     v.getAttribute("Type") || "",
-                    "input", "data"
+                    "input", "data", v.getAttribute("InitialValue") || ""
                 ));
             }
         }
@@ -2040,9 +2053,13 @@ class NetworkSVGRenderer {
 
         const bounds = layout.getDiagramBounds(model);
         const padding = 7;
-        const vbX = bounds.minX - padding;
+        // The values of the instance stand left of the frame.
+        const values = model.inputSidebarRect ? model.interfaceValues ?? [] : [];
+        const minX = Math.min(bounds.minX, ...values.map(({ value }) => model.inputSidebarRect.x - 3
+            - this._measureText(_truncateLabel(value, this.settings.maxValueLabelSize))));
+        const vbX = minX - padding;
         const vbY = bounds.minY - padding;
-        const vbW = (bounds.maxX - bounds.minX) + padding * 2;
+        const vbW = (bounds.maxX - minX) + padding * 2;
         const vbH = (bounds.maxY - bounds.minY) + padding * 2;
 
         parts.push(this._svgHeader(vbX, vbY, vbW, vbH));
@@ -2195,9 +2212,14 @@ class NetworkSVGRenderer {
         // Interface ports
         parts.push('  <g id="interface_ports">');
         for (const ip of model.interfacePorts) {
-            parts.push(this._renderInterfacePort(ip));
+            parts.push(this._portGroup(ip, this._renderInterfacePort(ip)));
         }
         parts.push('  </g>');
+        if (values.length > 0) {
+            parts.push('  <g id="interface_values">');
+            for (const v of values) parts.push(this._renderValue(v, model.inputSidebarRect.x - 3, interfaceMap[v.name].renderY));
+            parts.push('  </g>');
+        }
 
         // Instances
         parts.push('  <g id="instances">');
@@ -2310,7 +2332,7 @@ class NetworkSVGRenderer {
     // Instance rendering
     _renderInstance(inst) {
         const parts = [];
-        parts.push(`    <g id="fb_${_xmlEscape(inst.name.replace("/", "."))}" transform="translate(${inst.renderX.toFixed(1)}, ${inst.renderY.toFixed(1)})">`);
+        parts.push(`    <g id="fb_${_xmlEscape(inst.name.replace("/", "."))}" data-type="${_xmlEscape(inst.typeName)}" transform="translate(${inst.renderX.toFixed(1)}, ${inst.renderY.toFixed(1)})">`);
         parts.push(this._renderBlockOutline(inst));
         if (inst.mappingColor) parts.push(this._renderMappingBar(inst));
         parts.push(this._renderNameSection(inst));
@@ -2533,19 +2555,16 @@ class NetworkSVGRenderer {
             y += this.PORT_ROW_HEIGHT;
         }
 
-        for (const { name, value, isDefault } of values) {
-            const py = portYMap[name];
-            const displayValue = _shortText(value, this.settings.maxValueLabelSize);
-            const textX = -3;
-            const textY = py + this.FONT_SIZE * 0.35;
-            parts.push(
-                `      <text x="${textX}" y="${textY.toFixed(1)}"` +
-                ` font-family="${isDefault ? this.FONT_FAMILY_ITALIC : this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"` +
-                (isDefault ? ` fill="${DEFAULT_VALUE_COLOR}"` : ` fill="#000000"`) +
-                ` text-anchor="end">${displayValue}</text>`);
-        }
+        for (const value of values) parts.push(this._renderValue(value, -3, portYMap[value.name]));
 
         return parts.join("\n");
+    }
+
+    _renderValue({ value, isDefault }, x, y) {
+        return `      <text x="${x}" y="${(y + this.FONT_SIZE * 0.35).toFixed(1)}"` +
+            ` font-family="${isDefault ? this.FONT_FAMILY_ITALIC : this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"` +
+            ` fill="${isDefault ? DEFAULT_VALUE_COLOR : "#000000"}"` +
+            ` text-anchor="end">${_shortText(value, this.settings.maxValueLabelSize)}</text>`;
     }
 
     _renderAdapterPorts(inst) {
@@ -2783,11 +2802,13 @@ class NetworkSVGRenderer {
  *   data types (.dtp) have the key "Name.dtp"
  * @returns {string} SVG content
  */
+// options.instance shows the type as the inside of one instance, with its values: see _interfaceValues.
 function convertNetworkToSvg(xmlString, options = {}) {
     const settings = options.settings || (options.settingsIni ? loadBlockSizeSettings(options.settingsIni) : new BlockSizeSettings(options.blockSizeSettings || {}));
 
     const parser = new NetworkParser();
     const model = parser.parse(xmlString);
+    if (options.instance) model.interfaceValues = _interfaceValues(model, options.instance);
 
     return renderNetworkModel(model, new TypeResolver(options.typeLibXmls || {}), { ...options, settings });
 }

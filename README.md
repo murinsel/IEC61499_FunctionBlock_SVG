@@ -189,7 +189,9 @@ node iec61499_system_to_svg.js Demo.sys -o out/ --type-lib /path/to/type/library
 
 **Shortened texts:** names, types and values that are too long end with "…"; viewers show the full text under the pointer (`<title>`). The limits are in `block_size_settings.ini`.
 
-**Names for scripts:** every connection and link is a `<g data-source="…" data-target="…">` with both ends as its `<title>`, and every port of a block a `<g data-port="…">`. A page can use them to highlight what belongs together.
+**Inside of one instance:** `convertNetworkToSvg(xml, { instance: { parameters, connected } })`, in Python `instance={"parameters": …, "connected": …}`, draws a type with the values of one instance left of its inputs: those in `parameters`, and in gray the defaults of the inputs that are not in `connected` either.
+
+**Names for scripts:** every connection and link is a `<g data-source="…" data-target="…">` with both ends as its `<title>`, every port a `<g data-port="…">`, and every block has its full type as `data-type`. A page can use them to highlight what belongs together.
 
 **Groups:** the frames of the 4diac IDE around blocks are drawn as in the IDE, with their name and comment.
 

@@ -53,11 +53,11 @@ def run_js(tool: str, xml: str, lib: Path = LIB, **options) -> dict:
 class PythonConverter:
     language = "py"
 
-    def network(self, xml: str) -> str:
+    def network(self, xml: str, **options) -> str:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "input.fbt"
             path.write_text(xml, encoding="utf-8")
-            return net.convert_network_to_svg(str(path), type_lib=[str(LIB)], settings=net.BlockSizeSettings())
+            return net.convert_network_to_svg(str(path), type_lib=[str(LIB)], settings=net.BlockSizeSettings(), **options)
 
     def system(self, xml: str, lib: Path = LIB, **options) -> dict:
         """Return {(view, name): svg}; warnings are kept in self.warnings."""
@@ -89,8 +89,8 @@ class JsConverter:
             raise ValueError(done["error"])
         return done["result"]
 
-    def network(self, xml: str) -> str:
-        return self._run("network", xml)
+    def network(self, xml: str, **options) -> str:
+        return self._run("network", xml, **options)
 
     def system(self, xml: str, lib: Path = LIB, **options) -> dict:
         return {(v["view"], v["name"]): v["svg"] for v in self._run("system", xml, lib, **options)}
