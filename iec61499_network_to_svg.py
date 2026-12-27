@@ -1910,59 +1910,39 @@ LINK_WIDTH = 12
 LINK_ARROW = 16
 LINK_COLOR = "#5B8DEF"
 LINK_STEPS = 40
-LINK_RADIUS = 100
 
 
 def link_curve(source: FBInstance, target: FBInstance) -> Tuple[str, List[Tuple[float, float]], Tuple[float, float], float]:
-    """Return the course of a band: path data, points at equal steps along it, its end and the tip of the arrow.
+    """Return the course of a band: path data, points along it, its end and the tip of the arrow.
 
     Both ends are in the notches beside the type name: no pin, no parameter and no connection is there.
-    Where the way to the right is long enough, it is one Bezier curve. That would have a kink where the target lies
-    below or behind: there it is an arc, a straight line and an arc back, with a radius a wide band can follow.
+    Like a wire in Grasshopper it leaves and arrives level and swings between. To the right that is one Bezier curve.
+    With the target below or behind, one curve would have kinks: there it is two equal halves that meet in the middle.
     """
     y1, y2 = (i.render_y + (i.name_section_top + i.name_section_bottom) / 2 for i in (source, target))
     x1 = source.render_x + source.block_width - 9
     tip = target.render_x + 7
     x2 = tip - LINK_ARROW
-    steps = [n / LINK_STEPS for n in range(LINK_STEPS + 1)]
-
-    def text(point: Tuple[float, float]) -> str:
-        return f"{point[0]:.1f},{point[1]:.1f}"
-
     dx, down, dy = x2 - x1, -1 if y2 < y1 else 1, abs(y2 - y1)
-    if dx >= dy:
-        bend = dx * 0.45
-        curve = [(x1, y1), (x1 + bend, y1), (x2 - bend, y2), (x2, y2)]
-        start, c1, c2, end = map(text, curve)
-        return f"M {start} C {c1} {c2} {end}", [curve_point(curve, t) for t in steps], (x2, y2), tip
-
-    # Above the limit the two circles would overlap and leave no line between them.
-    r = min(LINK_RADIUS, (dx * dx + dy * dy) / (4 * dy)) if dy > 0 else LINK_RADIUS
-    angle = (math.atan2(dy - 2 * r, dx) + math.asin(min(1, 2 * r / math.hypot(dx, dy - 2 * r)))) % (2 * math.pi)
-
-    def first(a: float) -> Tuple[float, float]:
-        return x1 + r * math.sin(a), y1 + down * r * (1 - math.cos(a))
-
-    def last(a: float) -> Tuple[float, float]:
-        return x2 - r * math.sin(a), y2 - down * r * (1 - math.cos(a))
-
-    begin, stop = first(angle), last(angle)
-    arc, line = r * angle, math.hypot(stop[0] - begin[0], stop[1] - begin[1])
-    length = 2 * arc + line
-
-    def at(way: float) -> Tuple[float, float]:
-        if way <= arc:
-            return first(way / r)
-        if way >= arc + line:
-            return last((length - way) / r)
-        part = (way - arc) / line
-        return begin[0] + (stop[0] - begin[0]) * part, begin[1] + (stop[1] - begin[1]) * part
-
-    def turn(sweep: bool) -> str:
-        return f"A {r:.1f} {r:.1f} 0 {int(angle > math.pi)} {int(sweep)}"
-
-    path = f"M {text((x1, y1))} {turn(down > 0)} {text(begin)} L {text(stop)} {turn(down < 0)} {text((x2, y2))}"
-    return path, [at(t * length) for t in steps], (x2, y2), tip
+    back = max(0, -dx)
+    if dx >= max(100, dy / 4):
+        bend = math.hypot(dx, dy) / 2
+        curves = [[(x1, y1), (x1 + bend, y1), (x2 - bend, y2), (x2, y2)]]
+    else:
+        # Handles at the end and in the middle, and the direction there. Far apart in height: an S that runs level
+        # through the middle. Otherwise a loop on each side, steep in the middle. The numbers give wide bends at all
+        # distances.
+        if dy < 240 + 0.4 * back:
+            outer, inner, angle = 395 + 0.07 * back, 460 + 1.04 * back, 1.63
+        else:
+            outer, inner, angle = dy / 3, dy / 3 + 0.45 * back, math.pi
+        mx, my, hx, hy = (x1 + x2) / 2, (y1 + y2) / 2, inner * math.cos(angle), down * inner * math.sin(angle)
+        curves = [[(x1, y1), (x1 + outer, y1), (mx - hx, my - hy), (mx, my)],
+                  [(mx, my), (mx + hx, my + hy), (x2 - outer, y2), (x2, y2)]]
+    steps = LINK_STEPS // len(curves)
+    points = [(x1, y1)] + [curve_point(curve, n / steps) for curve in curves for n in range(1, steps + 1)]
+    path = f"M {x1:.1f},{y1:.1f}" + "".join(" C " + " ".join(f"{x:.1f},{y:.1f}" for x, y in c[1:]) for c in curves)
+    return path, points, (x2, y2), tip
 
 
 def curve_point(points: List[Tuple[float, float]], t: float) -> Tuple[float, float]:

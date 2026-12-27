@@ -11,7 +11,7 @@ from pathlib import Path
 
 from common import (FIXTURES, JS_AVAILABLE, LIB, ROOT, SVG, JsConverter, PythonConverter, block_box, element, frame, read,
                     texts)
-from iec61499_network_to_svg import curve_point  # noqa: E402
+from iec61499_network_to_svg import LINK_STEPS, FBInstance, curve_point, link_curve  # noqa: E402
 
 LINKS = [{"source": "Main.Tick", "target": "Main.Far", "label": "Results", "color": "#2E9E6B"},
          {"source": "Main.Loose", "target": "Main.Tick"},
@@ -23,23 +23,14 @@ def numbers(text: str) -> list:
 
 
 def course(d: str) -> list:
-    """Points along a path of M, C, L and A (circles only)."""
+    """Points along a path of M and C."""
     points, at = [], None
-    for command, values in ((m[0], numbers(m[1:])) for m in re.findall(r"[MCLA][^MCLA]*", d)):
+    for command, values in ((m[0], numbers(m[1:])) for m in re.findall(r"[MC][^MC]*", d)):
         end = tuple(values[-2:])
         steps = [n / 40 for n in range(1, 41)]
         if command == "C":
             curve = [at, *zip(values[::2], values[1::2])]
             points += [curve_point(curve, t) for t in steps]
-        elif command == "A":
-            r, large, sweep = values[0], values[3], values[4]
-            half = math.dist(at, end) / 2
-            height = math.sqrt(max(r * r - half * half, 0)) * (1 if large == sweep else -1)
-            ux, uy = (end[0] - at[0]) / (2 * half), (end[1] - at[1]) / (2 * half)
-            cx, cy = (at[0] + end[0]) / 2 + uy * height, (at[1] + end[1]) / 2 - ux * height
-            begin, stop = (math.atan2(p[1] - cy, p[0] - cx) for p in (at, end))
-            turn = (stop - begin) % (2 * math.pi) if sweep else -((begin - stop) % (2 * math.pi))
-            points += [(cx + r * math.cos(begin + turn * t), cy + r * math.sin(begin + turn * t)) for t in steps]
         else:
             points.append(end)
         at = end
@@ -104,7 +95,7 @@ class LinkChecks:
         for pair, path in zip(pairs, element(svg, "links").findall(SVG + "path")):
             points = course(path.get("d"))
             for a, b, c in zip(points, points[1:], points[2:]):
-                self.assertGreater(radius(a, b, c), 28, (pair, path.get("d")))
+                self.assertGreater(radius(a, b, c), 30, (pair, path.get("d")))
             # It leaves to the right and arrives from the left.
             for a, b in (points[:2], points[-2:]):
                 self.assertLess(abs(math.atan2(b[1] - a[1], b[0] - a[0])), 0.2, (pair, path.get("d")))
@@ -121,6 +112,19 @@ class LinkChecks:
         svg = self.app([{"source": "Main.Tick", "target": "Main.Far", "label": "<a & b>", "color": '"/>'}])
         self.assertIn("<a & b>", texts(svg))
         self.assertEqual(element(svg, "links").find(SVG + "path").get("stroke"), '"/>')
+
+
+class CurveAtAllDistances(unittest.TestCase):
+    def test_wide_bends(self):
+        def block(x, y):
+            return FBInstance("B", render_x=x, render_y=y, block_width=100)
+        for dx in range(-2500, 2501, 100):
+            for dy in range(-2000, 2001, 100):
+                path, points, _, _ = link_curve(block(0, 0), block(dx, dy))
+                fine = course(path)
+                smallest = min(radius(*p) for p in zip(fine, fine[1:], fine[2:]))
+                self.assertGreater(smallest, 30, (dx, dy, path))
+                self.assertEqual(len(points), LINK_STEPS + 1)
 
 
 class PythonLinks(LinkChecks, PythonConverter, unittest.TestCase):

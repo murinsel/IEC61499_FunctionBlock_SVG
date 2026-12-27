@@ -1610,42 +1610,34 @@ const LINK_ARROW = 16;
 const LINK_COLOR = "#5B8DEF";
 const LINK_STEPS = 40;
 
-const LINK_RADIUS = 100;
 
-// The course of a band: path data, points at equal steps along it, its end and the tip of the arrow. Both ends are in
-// the notches beside the type name: no pin, no parameter and no connection is there.
-// Where the way to the right is long enough, it is one Bezier curve. That would have a kink where the target lies below
-// or behind: there it is an arc, a straight line and an arc back, with a radius a wide band can follow.
+// The course of a band: path data, points along it, its end and the tip of the arrow. Both ends are in the notches beside
+// the type name: no pin, no parameter and no connection is there.
+// Like a wire in Grasshopper it leaves and arrives level and swings between. To the right that is one Bezier curve. With
+// the target below or behind, one curve would have kinks: there it is two equal halves that meet in the middle.
 function linkCurve(source, target) {
     const middle = inst => inst.renderY + (inst.nameSectionTop + inst.nameSectionBottom) / 2;
     const x1 = source.renderX + source.blockWidth - 9, y1 = middle(source);
     const tip = target.renderX + 7, x2 = tip - LINK_ARROW, y2 = middle(target);
-    const steps = Array.from({ length: LINK_STEPS + 1 }, (_, n) => n / LINK_STEPS);
-    const text = ([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`;
-    const dx = x2 - x1, down = y2 < y1 ? -1 : 1, dy = Math.abs(y2 - y1);
-    if (dx >= dy) {
-        const bend = dx * 0.45, curve = [[x1, y1], [x1 + bend, y1], [x2 - bend, y2], [x2, y2]];
-        const [start, c1, c2, end] = curve.map(text);
-        return { d: `M ${start} C ${c1} ${c2} ${end}`, points: steps.map(t => curvePoint(curve, t)), end: [x2, y2], tip };
+    const dx = x2 - x1, down = y2 < y1 ? -1 : 1, dy = Math.abs(y2 - y1), back = Math.max(0, -dx);
+    let curves;
+    if (dx >= Math.max(100, dy / 4)) {
+        const bend = Math.hypot(dx, dy) / 2;
+        curves = [[[x1, y1], [x1 + bend, y1], [x2 - bend, y2], [x2, y2]]];
+    } else {
+        // Handles at the end and in the middle, and the direction there. Far apart in height: an S that runs level through
+        // the middle. Otherwise a loop on each side, steep in the middle. The numbers give wide bends at all distances.
+        const isLoop = dy < 240 + 0.4 * back;
+        const [outer, inner, angle] = isLoop ? [395 + 0.07 * back, 460 + 1.04 * back, 1.63] : [dy / 3, dy / 3 + 0.45 * back, Math.PI];
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, hx = inner * Math.cos(angle), hy = down * inner * Math.sin(angle);
+        curves = [[[x1, y1], [x1 + outer, y1], [mx - hx, my - hy], [mx, my]],
+                  [[mx, my], [mx + hx, my + hy], [x2 - outer, y2], [x2, y2]]];
     }
-    // Above the limit the two circles would overlap and leave no line between them.
-    const r = dy > 0 ? Math.min(LINK_RADIUS, (dx * dx + dy * dy) / (4 * dy)) : LINK_RADIUS;
-    const way = Math.hypot(dx, dy - 2 * r);
-    const angle = (Math.atan2(dy - 2 * r, dx) + Math.asin(Math.min(1, 2 * r / way)) + 2 * Math.PI) % (2 * Math.PI);
-    const first = a => [x1 + r * Math.sin(a), y1 + down * r * (1 - Math.cos(a))];
-    const last = a => [x2 - r * Math.sin(a), y2 - down * r * (1 - Math.cos(a))];
-    const from = first(angle), to = last(angle);
-    const arc = r * angle, line = Math.hypot(to[0] - from[0], to[1] - from[1]), length = 2 * arc + line;
-    const at = way => {
-        if (way <= arc) return first(way / r);
-        if (way >= arc + line) return last((length - way) / r);
-        return [0, 1].map(axis => from[axis] + (to[axis] - from[axis]) * (way - arc) / line);
-    };
-    const turn = sweep => `A ${r.toFixed(1)} ${r.toFixed(1)} 0 ${angle > Math.PI ? 1 : 0} ${sweep}`;
-    return {
-        d: `M ${text([x1, y1])} ${turn(down > 0 ? 1 : 0)} ${text(from)} L ${text(to)} ${turn(down > 0 ? 0 : 1)} ${text([x2, y2])}`,
-        points: steps.map(t => at(t * length)), end: [x2, y2], tip
-    };
+    const text = ([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`;
+    const steps = LINK_STEPS / curves.length;
+    const points = [[x1, y1]];
+    for (const curve of curves) for (let n = 1; n <= steps; n++) points.push(curvePoint(curve, n / steps));
+    return { d: `M ${text([x1, y1])}` + curves.map(c => ` C ${c.slice(1).map(text).join(" ")}`).join(""), points, end: [x2, y2], tip };
 }
 
 function curvePoint(points, t) {
