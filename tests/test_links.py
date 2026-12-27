@@ -52,7 +52,7 @@ class LinkChecks:
 
     def test_band_from_notch_to_notch(self):
         svg = self.app(LINKS[:1])
-        (band,), (arrow,) = (element(svg, "links").findall(SVG + tag) for tag in ("path", "polygon"))
+        (band,), (arrow,) = (element(svg, "links").findall(".//" + SVG + tag) for tag in ("path", "polygon"))
         points = numbers(band.get("d"))
         (tick_x, tick_y, tick_w, _), (far_x, far_y, _, _) = block_box(svg, "Tick"), block_box(svg, "Far")
         self.assertAlmostEqual(points[0], tick_x + tick_w - 9, delta=0.1)
@@ -68,9 +68,9 @@ class LinkChecks:
                          ["links", "connections", "instances", "link_labels"])
 
     def test_only_the_links_of_the_application(self):
-        self.assertEqual(len(element(self.app(LINKS), "links").findall(SVG + "path")), 2)
+        self.assertEqual(len(element(self.app(LINKS), "links").findall(".//" + SVG + "path")), 2)
         self.assertEqual([t for t in texts(self.app(LINKS)) if t in ("Results", "Other")], ["Results"])
-        self.assertEqual(len(element(self.app(LINKS, "Second"), "links").findall(SVG + "path")), 1)
+        self.assertEqual(len(element(self.app(LINKS, "Second"), "links").findall(".//" + SVG + "path")), 1)
 
     def test_no_bands_in_other_views(self):
         for (view, name), svg in self.system(read("Demo.sys"), links=LINKS).items():
@@ -84,7 +84,7 @@ class LinkChecks:
     def test_everything_stays_inside_the_frame(self):
         svg = self.app([{"source": "Main.Far", "target": "Main.Tick", "label": "Back"}])
         left, top, right, bottom = frame(svg)
-        points = course(element(svg, "links").find(SVG + "path").get("d"))
+        points = course(element(svg, "links").find(".//" + SVG + "path").get("d"))
         self.assertTrue(all(left < x - 6 and x + 6 < right for x, _ in points), (points, left, right))
         self.assertTrue(all(top < y - 6 and y + 6 < bottom for _, y in points), (points, top, bottom))
 
@@ -92,7 +92,7 @@ class LinkChecks:
         pairs = [("Tick", "Far"), ("Far", "Tick"), ("Loose", "Tick"), ("Tick", "Loose"), ("Far", "Loose"), ("Loose", "Far"),
                  ("Inline", "Add"), ("Add", "Inline")]
         svg = self.app([{"source": f"Main.{a}", "target": f"Main.{b}"} for a, b in pairs])
-        for pair, path in zip(pairs, element(svg, "links").findall(SVG + "path")):
+        for pair, path in zip(pairs, element(svg, "links").findall(".//" + SVG + "path")):
             points = course(path.get("d"))
             for a, b, c in zip(points, points[1:], points[2:]):
                 self.assertGreater(radius(a, b, c), 30, (pair, path.get("d")))
@@ -111,7 +111,7 @@ class LinkChecks:
     def test_text_is_escaped(self):
         svg = self.app([{"source": "Main.Tick", "target": "Main.Far", "label": "<a & b>", "color": '"/>'}])
         self.assertIn("<a & b>", texts(svg))
-        self.assertEqual(element(svg, "links").find(SVG + "path").get("stroke"), '"/>')
+        self.assertEqual(element(svg, "links").find(".//" + SVG + "path").get("stroke"), '"/>')
 
 
 class CurveAtAllDistances(unittest.TestCase):
@@ -164,7 +164,7 @@ class LinkCli(unittest.TestCase):
                                            "--type-lib", str(LIB), "--links", str(path), "--theme", theme],
                                           capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
                     self.assertEqual(done.returncode, 0, done.stderr)
-                    band = element(done.stdout, "links").find(SVG + "path")
+                    band = element(done.stdout, "links").find(".//" + SVG + "path")
                     self.assertEqual((band.get("stroke"), band.get("data-theme")), ("#000000", "fixed"), (command, theme))
 
     def test_a_file_that_is_no_list_of_links(self):

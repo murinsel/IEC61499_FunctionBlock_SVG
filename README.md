@@ -189,6 +189,8 @@ node iec61499_system_to_svg.js Demo.sys -o out/ --type-lib /path/to/type/library
 
 **Shortened texts:** names, types and values that are too long end with "…"; viewers show the full text under the pointer (`<title>`). The limits are in `block_size_settings.ini`.
 
+**Names for scripts:** every connection and link is a `<g data-source="…" data-target="…">` with both ends as its `<title>`, and every port of a block a `<g data-port="…">`. A page can use them to highlight what belongs together.
+
 **Groups:** the frames of the 4diac IDE around blocks are drawn as in the IDE, with their name and comment.
 
 **Links:** data can also flow between two blocks without a connection, for example by an address between two resources. `--links FILE` draws them in the application views as wide, pale bands behind the blocks. They are not dashed, because the 4diac IDE marks connections that cannot be fulfilled that way. The file is a JSON list; `label` and `color` are optional:

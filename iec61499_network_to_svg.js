@@ -115,6 +115,13 @@ function _shortText(text, maxLen, full = text) {
     return _xmlEscape(short) + (short === text ? "" : `<title>${_xmlEscape(full)}</title>`);
 }
 
+// The ends of a line for scripts, and as text under the pointer.
+function _endsOf(source, target, label = "") {
+    const [from, to] = [source, target].map(_xmlEscape);
+    return { attributes: `data-source="${from}" data-target="${to}"`,
+             title: `<title>${label ? _xmlEscape(label) + ": " : ""}${from} → ${to}</title>` };
+}
+
 // Key of a type file in typeLibXmls. Data types keep ".dtp", because a structure may have the same name as a block.
 function typeFileKey(fileName) {
     return fileName.replace(/\.dtp$/i, ".dtp").replace(/\.(fbt|sub|adp)$/i, "");
@@ -2179,7 +2186,8 @@ class NetworkSVGRenderer {
             if (waypoints.length > 0) {
                 const color = this._getConnectionColor(conn, model, instanceMap);
                 const doubleLine = this._isDoubleLineConnection(conn, model, instanceMap);
-                parts.push(this._renderConnection(waypoints, color, doubleLine));
+                const { attributes, title } = _endsOf(conn.source, conn.destination);
+                parts.push(`    <g ${attributes}>${title}`, this._renderConnection(waypoints, color, doubleLine), '    </g>');
             }
         }
         parts.push('  </g>');
@@ -2264,8 +2272,11 @@ class NetworkSVGRenderer {
         for (const link of model.links) {
             const { d, end: [x, y], tip } = linkCurve(instanceMap[link.source], instanceMap[link.target], model.instances);
             const color = _xmlEscape(link.color || LINK_COLOR);
+            const { attributes, title } = _endsOf(link.source, link.target, link.label);
+            parts.push(`    <g ${attributes}>${title}`);
             parts.push(`    <path d="${d}" fill="none" stroke="${color}" stroke-width="${LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>`);
             parts.push(`    <polygon points="${x.toFixed(1)},${(y - 8).toFixed(1)} ${tip.toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${(y + 8).toFixed(1)}" fill="${color}" fill-opacity="0.6" data-theme="fixed"/>`);
+            parts.push('    </g>');
         }
         parts.push('  </g>');
         return parts.join("\n");
@@ -2290,7 +2301,7 @@ class NetworkSVGRenderer {
             const box = boxes.find(isFree) || boxes[0];
             taken.push(box);
             const x = (box[0] + box[2]) / 2, y = (box[1] + box[3]) / 2 + this.FONT_SIZE * 0.35;
-            parts.push(`    <text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}" fill="#333333" stroke="white" stroke-width="4" paint-order="stroke" text-anchor="middle">${_xmlEscape(link.label)}</text>`);
+            parts.push(`    <text ${_endsOf(link.source, link.target).attributes} x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}" fill="#333333" stroke="white" stroke-width="4" paint-order="stroke" text-anchor="middle">${_xmlEscape(link.label)}</text>`);
         }
         parts.push('  </g>');
         return parts.join("\n");
@@ -2469,13 +2480,13 @@ class NetworkSVGRenderer {
         // Event inputs – centered in each row
         let y = 2 + this.PORT_ROW_HEIGHT / 2;  // 2px top padding
         for (const p of inst.eventInputs) {
-            parts.push(this._renderPortLeft(p, y, this.EVENT_PORT_COLOR));
+            parts.push(this._portGroup(p, this._renderPortLeft(p, y, this.EVENT_PORT_COLOR)));
             y += this.PORT_ROW_HEIGHT;
         }
 
         y = 2 + this.PORT_ROW_HEIGHT / 2;  // 2px top padding
         for (const p of inst.eventOutputs) {
-            parts.push(this._renderPortRight(p, y, inst.blockWidth, this.EVENT_PORT_COLOR));
+            parts.push(this._portGroup(p, this._renderPortRight(p, y, inst.blockWidth, this.EVENT_PORT_COLOR)));
             y += this.PORT_ROW_HEIGHT;
         }
 
@@ -2488,13 +2499,13 @@ class NetworkSVGRenderer {
 
         let y = baseY + 1 + this.PORT_ROW_HEIGHT / 2;  // 1px top padding
         for (const p of inst.dataInputs) {
-            parts.push(this._renderPortLeft(p, y, this._getPortColor(p.portType)));
+            parts.push(this._portGroup(p, this._renderPortLeft(p, y, this._getPortColor(p.portType))));
             y += this.PORT_ROW_HEIGHT;
         }
 
         y = baseY + 1 + this.PORT_ROW_HEIGHT / 2;  // 1px top padding
         for (const p of inst.dataOutputs) {
-            parts.push(this._renderPortRight(p, y, inst.blockWidth, this._getPortColor(p.portType)));
+            parts.push(this._portGroup(p, this._renderPortRight(p, y, inst.blockWidth, this._getPortColor(p.portType))));
             y += this.PORT_ROW_HEIGHT;
         }
 
@@ -2544,17 +2555,21 @@ class NetworkSVGRenderer {
 
         let y = baseY + this.PORT_ROW_HEIGHT / 2;
         for (const p of inst.sockets) {
-            parts.push(this._renderSocketPort(p, y));
+            parts.push(this._portGroup(p, this._renderSocketPort(p, y)));
             y += this.PORT_ROW_HEIGHT;
         }
 
         y = baseY + this.PORT_ROW_HEIGHT / 2;
         for (const p of inst.plugs) {
-            parts.push(this._renderPlugPort(p, y, inst.blockWidth));
+            parts.push(this._portGroup(p, this._renderPlugPort(p, y, inst.blockWidth)));
             y += this.PORT_ROW_HEIGHT;
         }
 
         return parts.join("\n");
+    }
+
+    _portGroup(port, drawn) {
+        return `      <g data-port="${_xmlEscape(port.name)}">\n${drawn}\n      </g>`;
     }
 
     _renderPortLeft(port, y, color) {

@@ -274,6 +274,13 @@ def _truncate_label(text: str, max_len: int) -> str:
     return text[:max_len] + "…"
 
 
+def _ends_of(source: str, target: str, label: str = "") -> Tuple[str, str]:
+    """The ends of a line for scripts, as attributes, and as text under the pointer, as a title."""
+    start, end = _xml_escape(source), _xml_escape(target)
+    prefix = f"{_xml_escape(label)}: " if label else ""
+    return f'data-source="{start}" data-target="{end}"', f"<title>{prefix}{start} → {end}</title>"
+
+
 def _short_text(text: str, max_len: int, full: str = "") -> str:
     """Content of a <text>. A shortened one has the full text as its title: viewers show it under the pointer."""
     short = _truncate_label(text, max_len)
@@ -2582,7 +2589,10 @@ class NetworkSVGRenderer:
             if waypoints:
                 color = self._get_connection_color(conn, model, instance_map)
                 double = self._is_double_line_connection(conn, model, instance_map)
+                attributes, title = _ends_of(conn.source, conn.destination)
+                parts.append(f'    <g {attributes}>{title}')
                 parts.append(self._render_connection(waypoints, color, double_line=double))
+                parts.append('    </g>')
         parts.append('  </g>')
 
         # Render interface ports
@@ -2673,8 +2683,11 @@ class NetworkSVGRenderer:
         for link in model.links:
             path, _, (x, y), tip = link_curve(instance_map[link["source"]], instance_map[link["target"]], model.instances)
             color = _xml_escape(link.get("color") or LINK_COLOR)
+            attributes, title = _ends_of(link["source"], link["target"], link.get("label") or "")
+            parts.append(f'    <g {attributes}>{title}')
             parts.append(f'    <path d="{path}" fill="none" stroke="{color}" stroke-width="{LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>')
             parts.append(f'    <polygon points="{x:.1f},{y - 8:.1f} {tip:.1f},{y:.1f} {x:.1f},{y + 8:.1f}" fill="{color}" fill-opacity="0.6" data-theme="fixed"/>')
+            parts.append('    </g>')
         parts.append('  </g>')
         return "\n".join(parts)
 
@@ -2696,7 +2709,8 @@ class NetworkSVGRenderer:
                                                     for o in taken)), boxes[0])
             taken.append(box)
             x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2 + self.FONT_SIZE * 0.35
-            parts.append(f'    <text x="{x:.1f}" y="{y:.1f}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}" fill="#333333" stroke="white" stroke-width="4" paint-order="stroke" text-anchor="middle">{_xml_escape(link["label"])}</text>')
+            attributes, _ = _ends_of(link["source"], link["target"])
+            parts.append(f'    <text {attributes} x="{x:.1f}" y="{y:.1f}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}" fill="#333333" stroke="white" stroke-width="4" paint-order="stroke" text-anchor="middle">{_xml_escape(link["label"])}</text>')
         parts.append('  </g>')
         return "\n".join(parts)
 
@@ -2964,13 +2978,13 @@ class NetworkSVGRenderer:
         # Event inputs (left side) – centered in each row
         y = 2 + self.PORT_ROW_HEIGHT / 2  # 2px top padding
         for port in inst.event_inputs:
-            parts.append(self._render_port_left(port, y, self.EVENT_PORT_COLOR, is_event=True))
+            parts.append(self._port_group(port, self._render_port_left(port, y, self.EVENT_PORT_COLOR, is_event=True)))
             y += self.PORT_ROW_HEIGHT
 
         # Event outputs (right side)
         y = 2 + self.PORT_ROW_HEIGHT / 2  # 2px top padding
         for port in inst.event_outputs:
-            parts.append(self._render_port_right(port, y, inst.block_width, self.EVENT_PORT_COLOR, is_event=True))
+            parts.append(self._port_group(port, self._render_port_right(port, y, inst.block_width, self.EVENT_PORT_COLOR, is_event=True)))
             y += self.PORT_ROW_HEIGHT
 
         return "\n".join(parts)
@@ -2983,14 +2997,14 @@ class NetworkSVGRenderer:
         y = base_y + 1 + self.PORT_ROW_HEIGHT / 2  # 1px top padding
         for port in inst.data_inputs:
             color = self._get_port_color(port.port_type)
-            parts.append(self._render_port_left(port, y, color))
+            parts.append(self._port_group(port, self._render_port_left(port, y, color)))
             y += self.PORT_ROW_HEIGHT
 
         # Data outputs (right side)
         y = base_y + 1 + self.PORT_ROW_HEIGHT / 2  # 1px top padding
         for port in inst.data_outputs:
             color = self._get_port_color(port.port_type)
-            parts.append(self._render_port_right(port, y, inst.block_width, color))
+            parts.append(self._port_group(port, self._render_port_right(port, y, inst.block_width, color)))
             y += self.PORT_ROW_HEIGHT
 
         return "\n".join(parts)
@@ -3039,16 +3053,20 @@ class NetworkSVGRenderer:
         # Sockets (left)
         y = base_y + self.PORT_ROW_HEIGHT / 2
         for port in inst.sockets:
-            parts.append(self._render_socket_port(port, y))
+            parts.append(self._port_group(port, self._render_socket_port(port, y)))
             y += self.PORT_ROW_HEIGHT
 
         # Plugs (right)
         y = base_y + self.PORT_ROW_HEIGHT / 2
         for port in inst.plugs:
-            parts.append(self._render_plug_port(port, y, inst.block_width))
+            parts.append(self._port_group(port, self._render_plug_port(port, y, inst.block_width)))
             y += self.PORT_ROW_HEIGHT
 
         return "\n".join(parts)
+
+    @staticmethod
+    def _port_group(port: Port, drawn: str) -> str:
+        return f'      <g data-port="{_xml_escape(port.name)}">\n{drawn}\n      </g>'
 
     def _render_port_left(self, port: Port, y: float, color: str, is_event: bool = False) -> str:
         tw = self.TRIANGLE_WIDTH
