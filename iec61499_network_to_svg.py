@@ -305,6 +305,18 @@ class Port:
     port_type: str = ""
     comment: str = ""
     associated_vars: list = field(default_factory=list)  # WITH associations (event→data var names)
+    initial_value: str = ""  # set by the type
+
+
+# Values of the data types, written like the 4diac IDE does.
+TYPE_DEFAULTS = {
+    "BOOL": "FALSE", "BYTE": "16#00", "WORD": "16#0000", "DWORD": "16#00000000", "LWORD": "16#0000000000000000",
+    "SINT": "0", "INT": "0", "DINT": "0", "LINT": "0", "USINT": "0", "UINT": "0", "UDINT": "0", "ULINT": "0",
+    "REAL": "0.0", "LREAL": "0.0", "STRING": "''", "WSTRING": '""', "TIME": "T#0s", "LTIME": "LT#0s",
+    "DATE": "D#1970-01-01", "LDATE": "LD#1970-01-01", "TIME_OF_DAY": "TOD#00:00:00", "LTIME_OF_DAY": "LTOD#00:00:00",
+    "DATE_AND_TIME": "DT#1970-01-01-00:00:00", "LDATE_AND_TIME": "LDT#1970-01-01-00:00:00",
+}
+DEFAULT_VALUE_COLOR = "#808080"
 
 
 @dataclass
@@ -346,10 +358,26 @@ class FBInstance:
     is_type_fb: bool = False     # FB owned by the resource type; draws the lock
     interface_fixed: bool = False  # ports already set, skip type resolution
     port_links: Dict[str, List[str]] = field(default_factory=dict)  # port -> remote endpoints
+    connected_inputs: set = field(default_factory=set)  # data inputs with a connection, here or to another resource
 
     @property
     def label(self) -> str:
         return self.display_name or self.name
+
+
+def _input_values(inst: FBInstance) -> List[Tuple[str, str, bool]]:
+    """Return what stands left of the inputs as (port, value, is default).
+
+    These are the values set at the instance, and the defaults of the inputs that have neither a value nor a connection.
+    """
+    names = {p.name for p in inst.event_inputs + inst.data_inputs}
+    values = [(name, value, False) for name, value in inst.parameters.items()
+              if not name.startswith("__") and name in names and value]
+    for port in inst.data_inputs:
+        value = port.initial_value or TYPE_DEFAULTS.get(port.port_type)
+        if value and not inst.parameters.get(port.name) and port.name not in inst.connected_inputs:
+            values.append((port.name, value, True))
+    return values
 
 
 @dataclass
@@ -771,6 +799,12 @@ class TypeResolver:
                     self._resolve_instance(inst, model)
             self._add_struct_fields(inst, model)
             self._set_field_types(inst)
+            inst.connected_inputs = set(inst.port_links)
+        by_name = {inst.name: inst for inst in model.instances}
+        for conn in model.connections:
+            name, *port = _split_endpoint(conn.destination)
+            if conn.conn_type == "data" and port and name in by_name:
+                by_name[name].connected_inputs.add(port[0])
 
     def _add_struct_fields(self, inst: FBInstance, model: NetworkModel):
         """Give struct fields used by parameters and connections (Port.Field) their own ports, like the 4diac IDE."""
@@ -953,7 +987,8 @@ class TypeResolver:
                 result['data_inputs'].append(Port(
                     name=var.get("Name", ""),
                     port_type=self._build_type_string(var),
-                    comment=var.get("Comment", "")
+                    comment=var.get("Comment", ""),
+                    initial_value=var.get("InitialValue", "")
                 ))
 
         # Data outputs
@@ -1758,13 +1793,10 @@ class NetworkLayoutEngine:
         name_overhang = (inst.figure_width - inst.block_width) / 2
         left = inst.render_x - name_overhang
         right = inst.render_x + inst.block_width + name_overhang
-        input_names = {p.name for p in inst.event_inputs + inst.data_inputs}
-        for param_name, param_value in inst.parameters.items():
-            if param_name.startswith("__") or param_name not in input_names or not param_value:
-                continue
-            display_value = _truncate_label(param_value, self.settings.max_value_label_size)
+        for _, value, is_default in _input_values(inst):
+            display_value = _truncate_label(value, self.settings.max_value_label_size)
             # Matches _render_parameter_labels: text-anchor="end" at x=-3
-            left = min(left, inst.render_x - 3 - self._measure_text(display_value))
+            left = min(left, inst.render_x - 3 - self._measure_text(display_value, is_default))
         return left, right
 
     def fit_header_text(self, model: NetworkModel):
@@ -2971,8 +3003,9 @@ class NetworkSVGRenderer:
         return "\n".join(parts)
 
     def _render_parameter_labels(self, inst: FBInstance) -> str:
-        """Render literal/constant value labels on input ports that have parameters."""
-        if not inst.parameters:
+        """Render the values on input ports: set ones upright, defaults gray and italic like in the 4diac IDE."""
+        values = _input_values(inst)
+        if not values:
             return ""
 
         parts = []
@@ -2990,19 +3023,16 @@ class NetworkSVGRenderer:
             port_y_map[port.name] = y
             y += self.PORT_ROW_HEIGHT
 
-        for param_name, param_value in inst.parameters.items():
-            if param_name.startswith("__") or not param_value:
-                continue  # skip internal keys and empty values
-            if param_name not in port_y_map:
-                continue  # parameter port not found
-            py = port_y_map[param_name]
-            display_value = _short_text(param_value, self.settings.max_value_label_size)
+        for name, value, is_default in values:
+            py = port_y_map[name]
+            display_value = _short_text(value, self.settings.max_value_label_size)
+            style = f' font-style="italic" fill="{DEFAULT_VALUE_COLOR}"' if is_default else ' fill="#000000"'
             text_x = -3
             text_y = py + self.FONT_SIZE * 0.35
             parts.append(
                 f'      <text x="{text_x}" y="{text_y:.1f}"'
-                f' font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"'
-                f' fill="#000000" text-anchor="end">{display_value}</text>')
+                f' font-family="{self.FONT_FAMILY_ITALIC if is_default else self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"'
+                f'{style} text-anchor="end">{display_value}</text>')
 
         return "\n".join(parts)
 

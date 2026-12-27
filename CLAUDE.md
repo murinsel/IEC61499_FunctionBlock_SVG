@@ -64,6 +64,8 @@ Input XML → Parser → Data Model → Type Resolver (network only) → Layout 
 
 Text that may be shortened goes through `_shortText()` / `_short_text()`, which adds the full text as `<title>`; measuring uses `_truncateLabel()` / `_truncate_label()`.
 
+`_inputValues()` / `_input_values()` returns what stands left of the inputs: set values and, for inputs with neither a value nor a connection, the default (`InitialValue` of the type, else `TYPE_DEFAULTS`). Deliberate difference from the IDE: an `InitialValue` is shown as written, not evaluated, so a constant keeps its name. Arrays, structures and generic types without `InitialValue` show nothing.
+
 A `<Group>` becomes `NetworkModel.groups`. Its blocks have their position from the corner of the area below its head (`headHeight` / `head_height`, one line per line of the comment) and one line from its left side; the parser turns that into the position in the network. Drawn like `GroupFigure` of the IDE, behind links and connections.
 
 `links` (application views only) become `NetworkModel.links`: bands from notch to notch (`link_curve()` / `linkCurve()`; a Bezier curve, or arc, line and arc where the target is below or behind), drawn before the connections, their labels after the blocks. Their colors come from the caller and carry `data-theme="fixed"`.

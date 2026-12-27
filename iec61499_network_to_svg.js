@@ -150,11 +150,38 @@ function _xmlEscape(text) {
 // ===========================================================================
 
 class Port {
-    constructor(name, portType = "", comment = "") {
+    constructor(name, portType = "", comment = "", initialValue = "") {
         this.name = name;
         this.portType = portType;
         this.comment = comment;
+        this.initialValue = initialValue;  // set by the type
     }
+}
+
+// Values of the data types, written like the 4diac IDE does.
+const TYPE_DEFAULTS = {
+    BOOL: "FALSE", BYTE: "16#00", WORD: "16#0000", DWORD: "16#00000000", LWORD: "16#0000000000000000",
+    SINT: "0", INT: "0", DINT: "0", LINT: "0", USINT: "0", UINT: "0", UDINT: "0", ULINT: "0",
+    REAL: "0.0", LREAL: "0.0", STRING: "''", WSTRING: '""', TIME: "T#0s", LTIME: "LT#0s",
+    DATE: "D#1970-01-01", LDATE: "LD#1970-01-01", TIME_OF_DAY: "TOD#00:00:00", LTIME_OF_DAY: "LTOD#00:00:00",
+    DATE_AND_TIME: "DT#1970-01-01-00:00:00", LDATE_AND_TIME: "LDT#1970-01-01-00:00:00"
+};
+const DEFAULT_VALUE_COLOR = "#808080";
+
+// What stands left of the inputs: the values set at the instance, and the defaults of the inputs that have neither a
+// value nor a connection.
+function _inputValues(inst) {
+    const names = new Set([...inst.eventInputs, ...inst.dataInputs].map(p => p.name));
+    const values = Object.entries(inst.parameters)
+        .filter(([name, value]) => !name.startsWith("__") && names.has(name) && value)
+        .map(([name, value]) => ({ name, value, isDefault: false }));
+    for (const port of inst.dataInputs) {
+        const value = port.initialValue || TYPE_DEFAULTS[port.portType];
+        if (value && !inst.parameters[port.name] && !inst.connectedInputs.has(port.name)) {
+            values.push({ name: port.name, value, isDefault: true });
+        }
+    }
+    return values;
 }
 
 class FBInstance {
@@ -193,6 +220,7 @@ class FBInstance {
         this.isTypeFb = false;        // FB owned by the resource type; draws the lock
         this.interfaceFixed = false;  // ports already set, skip type resolution
         this.portLinks = {};          // port -> remote endpoints
+        this.connectedInputs = new Set();  // names of the data inputs with a connection, here or to another resource
     }
 
     get label() {
@@ -580,6 +608,12 @@ class TypeResolver {
             }
             this._addStructFields(inst, model);
             this._setFieldTypes(inst);
+            inst.connectedInputs = new Set(Object.keys(inst.portLinks));
+        }
+        const byName = new Map(model.instances.map(inst => [inst.name, inst]));
+        for (const conn of model.connections) {
+            const [name, port] = _splitEndpoint(conn.destination);
+            if (conn.connType === "data" && port && byName.has(name)) byName.get(name).connectedInputs.add(port);
         }
     }
 
@@ -753,7 +787,8 @@ class TypeResolver {
                 result.dataInputs.push(new Port(
                     v.getAttribute("Name") || "",
                     this._buildTypeString(v),
-                    v.getAttribute("Comment") || ""
+                    v.getAttribute("Comment") || "",
+                    v.getAttribute("InitialValue") || ""
                 ));
             }
         }
@@ -1439,12 +1474,10 @@ class NetworkLayoutEngine {
         const nameOverhang = (inst.figureWidth - inst.blockWidth) / 2;
         let left = inst.renderX - nameOverhang;
         const right = inst.renderX + inst.blockWidth + nameOverhang;
-        const inputNames = new Set([...inst.eventInputs, ...inst.dataInputs].map(p => p.name));
-        for (const [paramName, paramValue] of Object.entries(inst.parameters || {})) {
-            if (paramName.startsWith("__") || !inputNames.has(paramName) || !paramValue) continue;
-            const displayValue = _truncateLabel(paramValue, this.settings.maxValueLabelSize);
+        for (const { value, isDefault } of _inputValues(inst)) {
+            const displayValue = _truncateLabel(value, this.settings.maxValueLabelSize);
             // Matches _renderParameterLabels: text-anchor="end" at x=-3
-            left = Math.min(left, inst.renderX - 3 - this._measureText(displayValue));
+            left = Math.min(left, inst.renderX - 3 - this._measureText(displayValue, isDefault));
         }
         return [left, right];
     }
@@ -2459,7 +2492,8 @@ class NetworkSVGRenderer {
     }
 
     _renderParameterLabels(inst) {
-        if (!inst.parameters || Object.keys(inst.parameters).length === 0) return "";
+        const values = _inputValues(inst);
+        if (values.length === 0) return "";
 
         const parts = [];
 
@@ -2478,17 +2512,16 @@ class NetworkSVGRenderer {
             y += this.PORT_ROW_HEIGHT;
         }
 
-        for (const [paramName, paramValue] of Object.entries(inst.parameters)) {
-            if (paramName.startsWith("__") || !paramValue) continue;
-            if (!(paramName in portYMap)) continue;
-            const py = portYMap[paramName];
-            const displayValue = _shortText(paramValue, this.settings.maxValueLabelSize);
+        for (const { name, value, isDefault } of values) {
+            const py = portYMap[name];
+            const displayValue = _shortText(value, this.settings.maxValueLabelSize);
             const textX = -3;
             const textY = py + this.FONT_SIZE * 0.35;
             parts.push(
                 `      <text x="${textX}" y="${textY.toFixed(1)}"` +
-                ` font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"` +
-                ` fill="#000000" text-anchor="end">${displayValue}</text>`);
+                ` font-family="${isDefault ? this.FONT_FAMILY_ITALIC : this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"` +
+                (isDefault ? ` font-style="italic" fill="${DEFAULT_VALUE_COLOR}"` : ` fill="#000000"`) +
+                ` text-anchor="end">${displayValue}</text>`);
         }
 
         return parts.join("\n");

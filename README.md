@@ -23,6 +23,7 @@ Available as both a **Python** script and a **JavaScript** module (browser + Nod
 - Displays FB instances with ports, connections, and routing
 - Interface sidebars for input/output boundary ports
 - Type library resolution for correct port ordering
+- Shows the default values of inputs without a value or connection in gray italics, like the 4diac IDE
 - Orthogonal connection routing with 45-degree beveled corners
 - U-turn routing with dx1/dx2/dy bend hints from 4diac XML
 - Optional background grid with three hierarchy levels (dotted, dashed, thick dashed)
