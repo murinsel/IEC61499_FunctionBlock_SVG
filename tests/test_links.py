@@ -1,5 +1,6 @@
 """Links: data that flow without a connection, drawn as bands in the application view."""
 import json
+import math
 import re
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from common import (FIXTURES, JS_AVAILABLE, LIB, ROOT, SVG, JsConverter, PythonConverter, block_box, element, frame, read,
                     texts)
+from iec61499_network_to_svg import curve_point  # noqa: E402
 
 LINKS = [{"source": "Main.Tick", "target": "Main.Far", "label": "Results", "color": "#2E9E6B"},
          {"source": "Main.Loose", "target": "Main.Tick"},
@@ -18,6 +20,36 @@ LINKS = [{"source": "Main.Tick", "target": "Main.Far", "label": "Results", "colo
 
 def numbers(text: str) -> list:
     return [float(n) for n in re.findall(r"-?\d+\.?\d*", text)]
+
+
+def course(d: str) -> list:
+    """Points along a path of M, C, L and A (circles only)."""
+    points, at = [], None
+    for command, values in ((m[0], numbers(m[1:])) for m in re.findall(r"[MCLA][^MCLA]*", d)):
+        end = tuple(values[-2:])
+        steps = [n / 40 for n in range(1, 41)]
+        if command == "C":
+            curve = [at, *zip(values[::2], values[1::2])]
+            points += [curve_point(curve, t) for t in steps]
+        elif command == "A":
+            r, large, sweep = values[0], values[3], values[4]
+            half = math.dist(at, end) / 2
+            height = math.sqrt(max(r * r - half * half, 0)) * (1 if large == sweep else -1)
+            ux, uy = (end[0] - at[0]) / (2 * half), (end[1] - at[1]) / (2 * half)
+            cx, cy = (at[0] + end[0]) / 2 + uy * height, (at[1] + end[1]) / 2 - ux * height
+            begin, stop = (math.atan2(p[1] - cy, p[0] - cx) for p in (at, end))
+            turn = (stop - begin) % (2 * math.pi) if sweep else -((begin - stop) % (2 * math.pi))
+            points += [(cx + r * math.cos(begin + turn * t), cy + r * math.sin(begin + turn * t)) for t in steps]
+        else:
+            points.append(end)
+        at = end
+    return points
+
+
+def radius(a: tuple, b: tuple, c: tuple) -> float:
+    """Of the circle through three points."""
+    area = abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 2
+    return math.dist(a, b) * math.dist(b, c) * math.dist(a, c) / area if area > 1e-9 else math.inf
 
 
 class LinkChecks:
@@ -61,9 +93,21 @@ class LinkChecks:
     def test_everything_stays_inside_the_frame(self):
         svg = self.app([{"source": "Main.Far", "target": "Main.Tick", "label": "Back"}])
         left, top, right, bottom = frame(svg)
-        points = numbers(element(svg, "links").find(SVG + "path").get("d"))
-        self.assertTrue(all(left < x < right for x in points[::2]), (points, left, right))
-        self.assertTrue(all(top < y - 6 and y + 6 < bottom for y in points[1::2]), (points, top, bottom))
+        points = course(element(svg, "links").find(SVG + "path").get("d"))
+        self.assertTrue(all(left < x - 6 and x + 6 < right for x, _ in points), (points, left, right))
+        self.assertTrue(all(top < y - 6 and y + 6 < bottom for _, y in points), (points, top, bottom))
+
+    def test_no_sharp_bends(self):
+        pairs = [("Tick", "Far"), ("Far", "Tick"), ("Loose", "Tick"), ("Tick", "Loose"), ("Far", "Loose"), ("Loose", "Far"),
+                 ("Inline", "Add"), ("Add", "Inline")]
+        svg = self.app([{"source": f"Main.{a}", "target": f"Main.{b}"} for a, b in pairs])
+        for pair, path in zip(pairs, element(svg, "links").findall(SVG + "path")):
+            points = course(path.get("d"))
+            for a, b, c in zip(points, points[1:], points[2:]):
+                self.assertGreater(radius(a, b, c), 28, (pair, path.get("d")))
+            # It leaves to the right and arrives from the left.
+            for a, b in (points[:2], points[-2:]):
+                self.assertLess(abs(math.atan2(b[1] - a[1], b[0] - a[0])), 0.2, (pair, path.get("d")))
 
     def test_label_beside_the_block_in_its_way(self):
         # the middle of the band from Tick to Far is where Add stands

@@ -66,7 +66,7 @@ Text that may be shortened goes through `_shortText()` / `_short_text()`, which 
 
 A `<Group>` becomes `NetworkModel.groups`. Its blocks have their position from the corner of the area below its head (`headHeight` / `head_height`, one line per line of the comment) and one line from its left side; the parser turns that into the position in the network. Drawn like `GroupFigure` of the IDE, behind links and connections.
 
-`links` (application views only) become `NetworkModel.links`: bands from notch to notch (`link_curve()` / `linkCurve()`), drawn before the connections, their labels after the blocks. Their colors come from the caller and carry `data-theme="fixed"`.
+`links` (application views only) become `NetworkModel.links`: bands from notch to notch (`link_curve()` / `linkCurve()`; a Bezier curve, or arc, line and arc where the target is below or behind), drawn before the connections, their labels after the blocks. Their colors come from the caller and carry `data-theme="fixed"`.
 
 ### ECC pipeline
 `parse_ecc()` → `Ecc` (states, transitions) → `TransitionRouter.route()` returns the seven points of two Bezier curves through the stored transition point (rules of `ECCTransitionRouter` and `ECStateConnectionAnchor` in the 4diac IDE) → `EccRenderer.render()`. Deliberate difference from the IDE: order numbers move along the line to a free place. Coordinates go through `_n()` so that both languages round alike.

@@ -15,6 +15,7 @@ import argparse
 import base64
 import configparser
 import sys
+import math
 import os
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -1798,8 +1799,8 @@ class NetworkLayoutEngine:
                 ys.append(py)
 
         for link in model.links:
-            for px, py in link_curve(instance_map[link["source"]], instance_map[link["target"]])[0]:
-                xs.append(px)
+            for px, py in link_curve(instance_map[link["source"]], instance_map[link["target"]])[1]:
+                xs.extend((px - LINK_WIDTH / 2, px + LINK_WIDTH / 2))
                 ys.extend((py - LINK_WIDTH / 2, py + LINK_WIDTH / 2))
 
         if system_view:
@@ -1876,19 +1877,60 @@ class NetworkLayoutEngine:
 LINK_WIDTH = 12
 LINK_ARROW = 16
 LINK_COLOR = "#5B8DEF"
+LINK_STEPS = 40
+LINK_RADIUS = 100
 
 
-def link_curve(source: FBInstance, target: FBInstance) -> Tuple[List[Tuple[float, float]], float]:
-    """Return the four points of the Bezier curve and the tip of the arrow.
+def link_curve(source: FBInstance, target: FBInstance) -> Tuple[str, List[Tuple[float, float]], Tuple[float, float], float]:
+    """Return the course of a band: path data, points at equal steps along it, its end and the tip of the arrow.
 
     Both ends are in the notches beside the type name: no pin, no parameter and no connection is there.
+    Where the way to the right is long enough, it is one Bezier curve. That would have a kink where the target lies
+    below or behind: there it is an arc, a straight line and an arc back, with a radius a wide band can follow.
     """
     y1, y2 = (i.render_y + (i.name_section_top + i.name_section_bottom) / 2 for i in (source, target))
     x1 = source.render_x + source.block_width - 9
     tip = target.render_x + 7
     x2 = tip - LINK_ARROW
-    bend = max(80, (x2 - x1) * 0.45)
-    return [(x1, y1), (x1 + bend, y1), (x2 - bend, y2), (x2, y2)], tip
+    steps = [n / LINK_STEPS for n in range(LINK_STEPS + 1)]
+
+    def text(point: Tuple[float, float]) -> str:
+        return f"{point[0]:.1f},{point[1]:.1f}"
+
+    dx, down, dy = x2 - x1, -1 if y2 < y1 else 1, abs(y2 - y1)
+    if dx >= dy:
+        bend = dx * 0.45
+        curve = [(x1, y1), (x1 + bend, y1), (x2 - bend, y2), (x2, y2)]
+        start, c1, c2, end = map(text, curve)
+        return f"M {start} C {c1} {c2} {end}", [curve_point(curve, t) for t in steps], (x2, y2), tip
+
+    # Above the limit the two circles would overlap and leave no line between them.
+    r = min(LINK_RADIUS, (dx * dx + dy * dy) / (4 * dy)) if dy > 0 else LINK_RADIUS
+    angle = (math.atan2(dy - 2 * r, dx) + math.asin(min(1, 2 * r / math.hypot(dx, dy - 2 * r)))) % (2 * math.pi)
+
+    def first(a: float) -> Tuple[float, float]:
+        return x1 + r * math.sin(a), y1 + down * r * (1 - math.cos(a))
+
+    def last(a: float) -> Tuple[float, float]:
+        return x2 - r * math.sin(a), y2 - down * r * (1 - math.cos(a))
+
+    begin, stop = first(angle), last(angle)
+    arc, line = r * angle, math.hypot(stop[0] - begin[0], stop[1] - begin[1])
+    length = 2 * arc + line
+
+    def at(way: float) -> Tuple[float, float]:
+        if way <= arc:
+            return first(way / r)
+        if way >= arc + line:
+            return last((length - way) / r)
+        part = (way - arc) / line
+        return begin[0] + (stop[0] - begin[0]) * part, begin[1] + (stop[1] - begin[1]) * part
+
+    def turn(sweep: bool) -> str:
+        return f"A {r:.1f} {r:.1f} 0 {int(angle > math.pi)} {int(sweep)}"
+
+    path = f"M {text((x1, y1))} {turn(down > 0)} {text(begin)} L {text(stop)} {turn(down < 0)} {text((x2, y2))}"
+    return path, [at(t * length) for t in steps], (x2, y2), tip
 
 
 def curve_point(points: List[Tuple[float, float]], t: float) -> Tuple[float, float]:
@@ -2604,11 +2646,9 @@ class NetworkSVGRenderer:
         """The colors come from the caller and are the same in every theme."""
         parts = ['  <g id="links">']
         for link in model.links:
-            points, tip = link_curve(instance_map[link["source"]], instance_map[link["target"]])
-            start, c1, c2, end = (f"{x:.1f},{y:.1f}" for x, y in points)
-            x, y = points[3]
+            path, _, (x, y), tip = link_curve(instance_map[link["source"]], instance_map[link["target"]])
             color = _xml_escape(link.get("color") or LINK_COLOR)
-            parts.append(f'    <path d="M {start} C {c1} {c2} {end}" fill="none" stroke="{color}" stroke-width="{LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>')
+            parts.append(f'    <path d="{path}" fill="none" stroke="{color}" stroke-width="{LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>')
             parts.append(f'    <polygon points="{x:.1f},{y - 8:.1f} {tip:.1f},{y:.1f} {x:.1f},{y + 8:.1f}" fill="{color}" fill-opacity="0.6" data-theme="fixed"/>')
         parts.append('  </g>')
         return "\n".join(parts)
@@ -2623,10 +2663,10 @@ class NetworkSVGRenderer:
         for link in model.links:
             if not link.get("label"):
                 continue
-            points, _ = link_curve(instance_map[link["source"]], instance_map[link["target"]])
+            _, points, _, _ = link_curve(instance_map[link["source"]], instance_map[link["target"]])
             half = self._measure_text(link["label"]) / 2 + 3
             boxes = [(x - half, y - 9, x + half, y + 9)
-                     for x, y in (curve_point(points, t) for t in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8))]
+                     for x, y in (points[round(t * LINK_STEPS)] for t in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8))]
             box = next((b for b in boxes if not any(b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1]
                                                     for o in taken)), boxes[0])
             taken.append(box)

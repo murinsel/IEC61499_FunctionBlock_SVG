@@ -1483,7 +1483,7 @@ class NetworkLayoutEngine {
 
         for (const link of model.links) {
             for (const [px, py] of linkCurve(instanceMap[link.source], instanceMap[link.target]).points) {
-                xs.push(px);
+                xs.push(px - LINK_WIDTH / 2, px + LINK_WIDTH / 2);
                 ys.push(py - LINK_WIDTH / 2, py + LINK_WIDTH / 2);
             }
         }
@@ -1575,15 +1575,44 @@ class NetworkLayoutEngine {
 const LINK_WIDTH = 12;
 const LINK_ARROW = 16;
 const LINK_COLOR = "#5B8DEF";
+const LINK_STEPS = 40;
 
-// The four points of the Bezier curve and the tip of the arrow. Both ends are in the notches beside the type name:
-// no pin, no parameter and no connection is there.
+const LINK_RADIUS = 100;
+
+// The course of a band: path data, points at equal steps along it, its end and the tip of the arrow. Both ends are in
+// the notches beside the type name: no pin, no parameter and no connection is there.
+// Where the way to the right is long enough, it is one Bezier curve. That would have a kink where the target lies below
+// or behind: there it is an arc, a straight line and an arc back, with a radius a wide band can follow.
 function linkCurve(source, target) {
     const middle = inst => inst.renderY + (inst.nameSectionTop + inst.nameSectionBottom) / 2;
     const x1 = source.renderX + source.blockWidth - 9, y1 = middle(source);
     const tip = target.renderX + 7, x2 = tip - LINK_ARROW, y2 = middle(target);
-    const bend = Math.max(80, (x2 - x1) * 0.45);
-    return { points: [[x1, y1], [x1 + bend, y1], [x2 - bend, y2], [x2, y2]], tip };
+    const steps = Array.from({ length: LINK_STEPS + 1 }, (_, n) => n / LINK_STEPS);
+    const text = ([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`;
+    const dx = x2 - x1, down = y2 < y1 ? -1 : 1, dy = Math.abs(y2 - y1);
+    if (dx >= dy) {
+        const bend = dx * 0.45, curve = [[x1, y1], [x1 + bend, y1], [x2 - bend, y2], [x2, y2]];
+        const [start, c1, c2, end] = curve.map(text);
+        return { d: `M ${start} C ${c1} ${c2} ${end}`, points: steps.map(t => curvePoint(curve, t)), end: [x2, y2], tip };
+    }
+    // Above the limit the two circles would overlap and leave no line between them.
+    const r = dy > 0 ? Math.min(LINK_RADIUS, (dx * dx + dy * dy) / (4 * dy)) : LINK_RADIUS;
+    const way = Math.hypot(dx, dy - 2 * r);
+    const angle = (Math.atan2(dy - 2 * r, dx) + Math.asin(Math.min(1, 2 * r / way)) + 2 * Math.PI) % (2 * Math.PI);
+    const first = a => [x1 + r * Math.sin(a), y1 + down * r * (1 - Math.cos(a))];
+    const last = a => [x2 - r * Math.sin(a), y2 - down * r * (1 - Math.cos(a))];
+    const from = first(angle), to = last(angle);
+    const arc = r * angle, line = Math.hypot(to[0] - from[0], to[1] - from[1]), length = 2 * arc + line;
+    const at = way => {
+        if (way <= arc) return first(way / r);
+        if (way >= arc + line) return last((length - way) / r);
+        return [0, 1].map(axis => from[axis] + (to[axis] - from[axis]) * (way - arc) / line);
+    };
+    const turn = sweep => `A ${r.toFixed(1)} ${r.toFixed(1)} 0 ${angle > Math.PI ? 1 : 0} ${sweep}`;
+    return {
+        d: `M ${text([x1, y1])} ${turn(down > 0 ? 1 : 0)} ${text(from)} L ${text(to)} ${turn(down > 0 ? 0 : 1)} ${text([x2, y2])}`,
+        points: steps.map(t => at(t * length)), end: [x2, y2], tip
+    };
 }
 
 function curvePoint(points, t) {
@@ -2190,11 +2219,9 @@ class NetworkSVGRenderer {
     _renderLinks(model, instanceMap) {
         const parts = ['  <g id="links">'];
         for (const link of model.links) {
-            const { points, tip } = linkCurve(instanceMap[link.source], instanceMap[link.target]);
-            const [start, c1, c2, end] = points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`);
-            const [x, y] = points[3];
+            const { d, end: [x, y], tip } = linkCurve(instanceMap[link.source], instanceMap[link.target]);
             const color = _xmlEscape(link.color || LINK_COLOR);
-            parts.push(`    <path d="M ${start} C ${c1} ${c2} ${end}" fill="none" stroke="${color}" stroke-width="${LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>`);
+            parts.push(`    <path d="${d}" fill="none" stroke="${color}" stroke-width="${LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>`);
             parts.push(`    <polygon points="${x.toFixed(1)},${(y - 8).toFixed(1)} ${tip.toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${(y + 8).toFixed(1)}" fill="${color}" fill-opacity="0.6" data-theme="fixed"/>`);
         }
         parts.push('  </g>');
@@ -2213,7 +2240,7 @@ class NetworkSVGRenderer {
             const { points } = linkCurve(instanceMap[link.source], instanceMap[link.target]);
             const half = this._measureText(link.label) / 2 + 3;
             const boxes = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8].map(t => {
-                const [x, y] = curvePoint(points, t);
+                const [x, y] = points[Math.round(t * LINK_STEPS)];
                 return [x - half, y - 9, x + half, y + 9];
             });
             const isFree = b => !taken.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
