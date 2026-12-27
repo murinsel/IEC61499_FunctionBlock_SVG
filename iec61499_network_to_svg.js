@@ -216,12 +216,36 @@ class InterfacePort {
     }
 }
 
+// A <Group>: the frame the 4diac IDE draws around blocks that belong together.
+class Group {
+    constructor(name, comment = "", x = 0, y = 0, width = 0, height = 0) {
+        this.name = name;
+        this.comment = comment;
+        this.x = x;
+        this.y = y;
+        this.width = width;
+        this.height = height;
+        // Layout fields, in pixels
+        this.renderX = 0;
+        this.renderY = 0;
+        this.renderWidth = 0;
+        this.renderHeight = 0;
+        this.nameWidth = 0;
+    }
+
+    // Head in canvas units: the name, half a line, the comment, half a line.
+    get headHeight() {
+        return (2 + Math.max(_commentLines(this.comment).length, 1)) * 100;
+    }
+}
+
 class NetworkModel {
     constructor() {
         this.name = "";
         this.comment = "";
         this.rootType = "";
         this.instances = [];
+        this.groups = [];
         this.connections = [];
         this.interfacePorts = [];
         // Sidebar geometry (set by layout engine)
@@ -436,6 +460,22 @@ class NetworkParser {
     }
 
     _parseNetworkContents(network, model) {
+        const coordinate = (elem, name) => parseFloat(elem.getAttribute(name) || "0");
+        for (const elem of network.querySelectorAll(":scope > Group")) {
+            model.groups.push(new Group(
+                elem.getAttribute("Name") || "", elem.getAttribute("Comment") || "",
+                coordinate(elem, "x"), coordinate(elem, "y"), coordinate(elem, "width"), coordinate(elem, "height")
+            ));
+        }
+        // A block in a group has its position from the corner of the area below the head, one line from the left side.
+        const placeInGroup = (elem, inst) => {
+            const member = [...elem.querySelectorAll(":scope > Attribute")].find(a => a.getAttribute("Name") === "GroupName");
+            const group = member && model.groups.find(g => g.name === member.getAttribute("Value"));
+            if (!group) return;
+            inst.x += group.x + 100;
+            inst.y += group.y + group.headHeight;
+        };
+
         // FB instances
         for (const fb of network.querySelectorAll(":scope > FB")) {
             const inst = new FBInstance(
@@ -452,6 +492,7 @@ class NetworkParser {
                     inst.parameters["__DataType__"] = attr.getAttribute("Value") || "";
                 }
             }
+            placeInGroup(fb, inst);
             model.instances.push(inst);
         }
 
@@ -468,6 +509,7 @@ class NetworkParser {
             for (const param of sub.querySelectorAll(":scope > Parameter")) {
                 inst.parameters[param.getAttribute("Name") || ""] = param.getAttribute("Value") || "";
             }
+            placeInGroup(sub, inst);
             model.instances.push(inst);
         }
 
@@ -981,10 +1023,11 @@ class NetworkLayoutEngine {
     }
 
     _positionInstances(model) {
-        if (model.instances.length === 0) return;
+        const elements = [...model.instances, ...model.groups];
+        if (elements.length === 0) return;
 
-        const minX = Math.min(...model.instances.map(i => i.x));
-        const minY = Math.min(...model.instances.map(i => i.y));
+        const minX = Math.min(...elements.map(e => e.x));
+        const minY = Math.min(...elements.map(e => e.y));
 
         // In 4diac IDE, (x, y) is the top-left of the entire figure including
         // the instance name label above the block body.  Offset render positions
@@ -994,6 +1037,13 @@ class NetworkLayoutEngine {
             inst.renderX += (inst.figureWidth - inst.blockWidth) / 2;
             inst.renderY = (inst.y - minY) * this.SCALE + this.MARGIN;
             inst.renderY += this.INSTANCE_LABEL_HEIGHT;
+        }
+        for (const group of model.groups) {
+            group.renderX = (group.x - minX) * this.SCALE + this.MARGIN;
+            group.renderY = (group.y - minY) * this.SCALE + this.MARGIN;
+            group.renderWidth = group.width * this.SCALE;
+            group.renderHeight = group.height * this.SCALE;
+            group.nameWidth = this._measureText(group.name, false, true) + 10;
         }
 
         // Store the mapping from canvas origin (0, 0) to pixel coordinates.
@@ -1101,6 +1151,12 @@ class NetworkLayoutEngine {
             instMinX = this.MARGIN; instMaxX = this.MARGIN + 200;
             instMinY = this.MARGIN; instMaxY = this.MARGIN + 200;
         }
+        for (const g of model.groups) {
+            instMinX = Math.min(instMinX, g.renderX);
+            instMaxX = Math.max(instMaxX, g.renderX + g.renderWidth);
+            instMinY = Math.min(instMinY, g.renderY);
+            instMaxY = Math.max(instMaxY, g.renderY + g.renderHeight);
+        }
 
         // Position sidebars so the gap between sidebar and FBs accommodates
         // the dx1-based routing channels (matching 4diac IDE rendering).
@@ -1162,6 +1218,7 @@ class NetworkLayoutEngine {
                     inst.portPositions[pname][0] += shift;
                 }
             }
+            for (const group of model.groups) group.renderX += shift;
             instMinX += shift;
             instMaxX += shift;
             model.canvasOriginX += shift;
@@ -1244,6 +1301,10 @@ class NetworkLayoutEngine {
             allX.push(...this._instanceXExtent(inst));
             allY.push(inst.renderY - labelAbove, inst.renderY + inst.blockHeight);
         }
+        for (const g of model.groups) {
+            allX.push(g.renderX, g.renderX + g.renderWidth);
+            allY.push(g.renderY, g.renderY + g.renderHeight);
+        }
 
         if (model.inputSidebarRect) {
             const r = model.inputSidebarRect;
@@ -1302,6 +1363,7 @@ class NetworkLayoutEngine {
                     inst.portPositions[pname][0] += shiftX;
                 }
             }
+            for (const group of model.groups) group.renderX += shiftX;
             model.canvasOriginX = (model.canvasOriginX || 0) + shiftX;
             // Expand contentRight to accommodate the wider network area + output sidebar
             contentRight = contentLeft + inputSW + MIN_NETWORK_WIDTH + outputSW;
@@ -1430,6 +1492,10 @@ class NetworkLayoutEngine {
                     }
                 }
             }
+        }
+        for (const g of model.groups) {
+            xs.push(g.renderX, g.renderX + g.renderWidth);
+            ys.push(g.renderY, g.renderY + g.renderHeight);
         }
         if (ys.length === 0) ys = model.instances.map(i => i.renderY);
 
@@ -2023,6 +2089,8 @@ class NetworkSVGRenderer {
             }
         }
 
+        if (model.groups.length > 0) parts.push(this._renderGroups(model));
+
         if (model.links.length > 0) parts.push(this._renderLinks(model, instanceMap));
 
         // Connections
@@ -2085,6 +2153,34 @@ class NetworkSVGRenderer {
     }
 
     // The colors come from the caller and are the same in every theme.
+    // Like GroupFigure of the 4diac IDE: a tab with the name on top of the area, below it the comment over a line. The
+    // measures are those of the figure at the line height of the canvas, 15 pixels.
+    _renderGroups(model) {
+        const r = 3, filterAttr = this.showShadow ? ' filter="url(#dropShadow)"' : '';
+        const parts = ['  <g id="groups">'];
+        for (const group of model.groups) {
+            const lines = _commentLines(group.comment);
+            const w = Math.max(group.renderWidth - 5, 2 * r), h = Math.max(group.renderHeight - 7, 20);
+            const tab = Math.min(group.nameWidth, w);
+            // A tab nearly as wide as the area has no room for the corner beside it.
+            const shoulder = tab > w - r ? `L ${tab.toFixed(1)} 13` : `L ${tab.toFixed(1)} 12 L ${(w - r).toFixed(1)} 12 A ${r} ${r} 0 0 1 ${w.toFixed(1)} ${12 + r}`;
+            const outline = `M ${r} 0 L ${(tab - r).toFixed(1)} 0 A ${r} ${r} 0 0 1 ${tab.toFixed(1)} ${r} ${shoulder}`
+                + ` L ${w.toFixed(1)} ${(h - r).toFixed(1)} A ${r} ${r} 0 0 1 ${(w - r).toFixed(1)} ${h.toFixed(1)}`
+                + ` L ${r} ${h.toFixed(1)} A ${r} ${r} 0 0 1 0 ${(h - r).toFixed(1)} L 0 ${r} A ${r} ${r} 0 0 1 ${r} 0 Z`;
+            const text = (content, y, weight) => `      <text x="5" y="${y.toFixed(1)}" font-family="${this.FONT_FAMILY}"`
+                + ` font-size="${this.FONT_SIZE}"${weight} fill="#000000">${_xmlEscape(content)}</text>`;
+            const lineY = 12 + 7.5 + 15 * Math.max(lines.length, 1);
+            parts.push(`    <g id="group_${_xmlEscape(group.name)}" transform="translate(${(group.renderX + 2).toFixed(1)}, ${(group.renderY + 2).toFixed(1)})">`);
+            parts.push(`      <path d="${outline}" fill="#FFFFFF" stroke="${this.BLOCK_STROKE_COLOR}" stroke-width="1"${filterAttr}/>`);
+            parts.push(text(group.name, 10.5, ' font-weight="bold"'));
+            lines.forEach((line, n) => parts.push(text(line, 12 + 7.5 + 15 * n + 11, "")));
+            parts.push(`      <line x1="5" y1="${lineY.toFixed(1)}" x2="${(w - 5).toFixed(1)}" y2="${lineY.toFixed(1)}" stroke="#333333" stroke-width="1"/>`);
+            parts.push('    </g>');
+        }
+        parts.push('  </g>');
+        return parts.join("\n");
+    }
+
     _renderLinks(model, instanceMap) {
         const parts = ['  <g id="links">'];
         for (const link of model.links) {
@@ -2689,6 +2785,7 @@ function embedFonts(svg, fonts = null) {
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+        Group,
         convertNetworkToSvg, embedFonts,
         NetworkParser, TypeResolver, NetworkLayoutEngine, ConnectionRouter, NetworkSVGRenderer,
         NetworkModel, FBInstance, Connection, InterfacePort, Port,

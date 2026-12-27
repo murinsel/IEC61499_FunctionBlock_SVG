@@ -368,12 +368,35 @@ class InterfacePort:
 
 
 @dataclass
+class Group:
+    """A <Group>: the frame the 4diac IDE draws around blocks that belong together."""
+    name: str
+    comment: str = ""
+    x: float = 0
+    y: float = 0
+    width: float = 0
+    height: float = 0
+    # Layout fields, in pixels
+    render_x: float = 0
+    render_y: float = 0
+    render_width: float = 0
+    render_height: float = 0
+    name_width: float = 0
+
+    @property
+    def head_height(self) -> float:
+        """Head in canvas units: the name, half a line, the comment, half a line."""
+        return (2 + max(len(_comment_lines(self.comment)), 1)) * 100
+
+
+@dataclass
 class NetworkModel:
     """Complete network model."""
     name: str = ""
     comment: str = ""
     root_type: str = ""          # "SubAppType", "FBType", "Application", "Resource", "SystemConfiguration"
     instances: List[FBInstance] = field(default_factory=list)
+    groups: List[Group] = field(default_factory=list)
     connections: List[Connection] = field(default_factory=list)
     interface_ports: List[InterfacePort] = field(default_factory=list)
     # Sidebar geometry (set by layout engine)
@@ -593,7 +616,19 @@ class NetworkParser:
                 model.instances.append(inst)
 
     def _parse_network_contents(self, network: ET.Element, model: NetworkModel):
-        """Parse FB/SubApp instances and connections from network element."""
+        """Parse FB/SubApp instances, groups and connections from network element."""
+        for elem in network.findall("Group"):
+            x, y, width, height = (float(elem.get(key) or "0") for key in ("x", "y", "width", "height"))
+            model.groups.append(Group(elem.get("Name", ""), elem.get("Comment", ""), x, y, width, height))
+
+        def place_in_group(elem: ET.Element, inst: FBInstance):
+            """A block in a group has its position from the corner of the area below the head, one line from the left side."""
+            member = next((a.get("Value", "") for a in elem.findall("Attribute") if a.get("Name") == "GroupName"), None)
+            group = next((g for g in model.groups if g.name == member), None)
+            if group:
+                inst.x += group.x + 100
+                inst.y += group.y + group.head_height
+
         # Parse FB instances
         for fb_elem in network.findall("FB"):
             inst = FBInstance(
@@ -609,6 +644,7 @@ class NetworkParser:
             for attr in fb_elem.findall("Attribute"):
                 if attr.get("Name") == "DataType":
                     inst.parameters["__DataType__"] = attr.get("Value", "")
+            place_in_group(fb_elem, inst)
             model.instances.append(inst)
 
         # Parse SubApp instances
@@ -623,6 +659,7 @@ class NetworkParser:
             )
             for param in sub_elem.findall("Parameter"):
                 inst.parameters[param.get("Name", "")] = param.get("Value", "")
+            place_in_group(sub_elem, inst)
             model.instances.append(inst)
 
         # Parse connections
@@ -1277,12 +1314,13 @@ class NetworkLayoutEngine:
 
     def _position_instances(self, model: NetworkModel):
         """Map XML canvas coordinates to SVG render positions."""
-        if not model.instances:
+        elements = model.instances + model.groups
+        if not elements:
             return
 
         # Find coordinate bounds
-        min_x = min(inst.x for inst in model.instances)
-        min_y = min(inst.y for inst in model.instances)
+        min_x = min(e.x for e in elements)
+        min_y = min(e.y for e in elements)
 
         # Apply scale and offset.
         # In 4diac IDE, (x, y) is the top-left of the entire figure including the
@@ -1295,6 +1333,12 @@ class NetworkLayoutEngine:
             inst.render_x += (inst.figure_width - inst.block_width) / 2
             inst.render_y = (inst.y - min_y) * self.SCALE + self.MARGIN
             inst.render_y += self.INSTANCE_LABEL_HEIGHT
+        for group in model.groups:
+            group.render_x = (group.x - min_x) * self.SCALE + self.MARGIN
+            group.render_y = (group.y - min_y) * self.SCALE + self.MARGIN
+            group.render_width = group.width * self.SCALE
+            group.render_height = group.height * self.SCALE
+            group.name_width = self._measure_text(group.name, bold=True) + 10
 
         # Store the mapping from canvas origin (0, 0) to pixel coordinates.
         # This is needed by the connection router: for interface→FB connections,
@@ -1415,6 +1459,11 @@ class NetworkLayoutEngine:
         else:
             inst_min_x, inst_max_x = self.MARGIN, self.MARGIN + 200
             inst_min_y, inst_max_y = self.MARGIN, self.MARGIN + 200
+        for g in model.groups:
+            inst_min_x = min(inst_min_x, g.render_x)
+            inst_max_x = max(inst_max_x, g.render_x + g.render_width)
+            inst_min_y = min(inst_min_y, g.render_y)
+            inst_max_y = max(inst_max_y, g.render_y + g.render_height)
 
         # Position sidebars based on dx1-derived turn points.
         #
@@ -1492,6 +1541,8 @@ class NetworkLayoutEngine:
                 for pname in inst.port_positions:
                     px, py = inst.port_positions[pname]
                     inst.port_positions[pname] = (px + shift, py)
+            for group in model.groups:
+                group.render_x += shift
             inst_min_x += shift
             inst_max_x += shift
             model.canvas_origin_x += shift
@@ -1577,6 +1628,9 @@ class NetworkLayoutEngine:
         for inst in model.instances:
             all_x.extend(self._instance_x_extent(inst))
             all_y.extend([inst.render_y - label_above, inst.render_y + inst.block_height])
+        for g in model.groups:
+            all_x.extend([g.render_x, g.render_x + g.render_width])
+            all_y.extend([g.render_y, g.render_y + g.render_height])
 
         if model.input_sidebar_rect:
             sx, sy, sw, sh = model.input_sidebar_rect
@@ -1633,6 +1687,8 @@ class NetworkLayoutEngine:
                 for pname in inst.port_positions:
                     px, py = inst.port_positions[pname]
                     inst.port_positions[pname] = (px + shift_x, py)
+            for group in model.groups:
+                group.render_x += shift_x
             model.canvas_origin_x += shift_x
             # Expand content_right to accommodate the wider network area + output sidebar
             content_right = content_left + input_sw + MIN_NETWORK_WIDTH + output_sw
@@ -1747,6 +1803,9 @@ class NetworkLayoutEngine:
                     if name in inst.port_positions:
                         px, _ = inst.port_positions[name]
                         xs.append(px - 20 if px == inst.render_x else px + 17)
+        for g in model.groups:
+            xs.extend((g.render_x, g.render_x + g.render_width))
+            ys.extend((g.render_y, g.render_y + g.render_height))
         if not ys:
             ys = [inst.render_y for inst in model.instances]
 
@@ -2436,6 +2495,9 @@ class NetworkSVGRenderer:
                 conn._iface_index = right_idx
                 right_idx += 1
 
+        if model.groups:
+            parts.append(self._render_groups(model))
+
         if model.links:
             parts.append(self._render_links(model, instance_map))
 
@@ -2492,6 +2554,43 @@ class NetworkSVGRenderer:
 <svg xmlns="http://www.w3.org/2000/svg"
      viewBox="{vb_x:.1f} {vb_y:.1f} {vb_w:.1f} {vb_h:.1f}"
      width="{vb_w:.0f}" height="{vb_h:.0f}">{self.FONT_FACE_STYLE}{shadow_defs}'''
+
+    # ----- Groups -----
+
+    def _render_groups(self, model: NetworkModel) -> str:
+        """Like GroupFigure of the 4diac IDE: a tab with the name on top of the area, below it the comment over a line.
+
+        The measures are those of the figure at the line height of the canvas, 15 pixels.
+        """
+        r = 3
+        filter_attr = ' filter="url(#dropShadow)"' if self.show_shadow else ''
+        parts = ['  <g id="groups">']
+        for group in model.groups:
+            lines = _comment_lines(group.comment)
+            w, h = max(group.render_width - 5, 2 * r), max(group.render_height - 7, 20)
+            tab = min(group.name_width, w)
+            # A tab nearly as wide as the area has no room for the corner beside it.
+            shoulder = (f"L {tab:.1f} 13" if tab > w - r else
+                        f"L {tab:.1f} 12 L {w - r:.1f} 12 A {r} {r} 0 0 1 {w:.1f} {12 + r}")
+            outline = (f"M {r} 0 L {tab - r:.1f} 0 A {r} {r} 0 0 1 {tab:.1f} {r} {shoulder}"
+                       f" L {w:.1f} {h - r:.1f} A {r} {r} 0 0 1 {w - r:.1f} {h:.1f}"
+                       f" L {r} {h:.1f} A {r} {r} 0 0 1 0 {h - r:.1f} L 0 {r} A {r} {r} 0 0 1 {r} 0 Z")
+
+            def text(content: str, y: float, weight: str) -> str:
+                return (f'      <text x="5" y="{y:.1f}" font-family="{self.FONT_FAMILY}"'
+                        f' font-size="{self.FONT_SIZE}"{weight} fill="#000000">{_xml_escape(content)}</text>')
+
+            line_y = 12 + 7.5 + 15 * max(len(lines), 1)
+            parts.append(f'    <g id="group_{_xml_escape(group.name)}"'
+                         f' transform="translate({group.render_x + 2:.1f}, {group.render_y + 2:.1f})">')
+            parts.append(f'      <path d="{outline}" fill="#FFFFFF" stroke="{self.BLOCK_STROKE_COLOR}" stroke-width="1"{filter_attr}/>')
+            parts.append(text(group.name, 10.5, ' font-weight="bold"'))
+            for n, line in enumerate(lines):
+                parts.append(text(line, 12 + 7.5 + 15 * n + 11, ""))
+            parts.append(f'      <line x1="5" y1="{line_y:.1f}" x2="{w - 5:.1f}" y2="{line_y:.1f}" stroke="#333333" stroke-width="1"/>')
+            parts.append('    </g>')
+        parts.append('  </g>')
+        return "\n".join(parts)
 
     # ----- Links -----
 
