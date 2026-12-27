@@ -955,19 +955,19 @@ class TypeResolver {
 class NetworkLayoutEngine {
     constructor(settings = null) {
         // Visual lineHeight = 17 (TGL 0-17_std @ 12pt port-to-port spacing)
-        // Coordinate SCALE = 0.15 (Menlo-12 lineHeight=15: 15/100 = 0.15,
-        //   confirmed by retina measurement: all 9 pairwise Y-axis checks give exactly 0.15)
+        // Coordinate SCALE = 0.17: a line is 100 units (IEC 61499-2, Annex B.1) and one row of
+        //   ports, as in 4diac IDE with its default fonts. Ports a row apart are 100 units apart.
         this.PORT_ROW_HEIGHT = 17;
         this.BLOCK_PADDING = 10;
         this.NAME_SECTION_HEIGHT = 14; // notch height matching 4diac IDE
         this.BLOCK_MARGIN_PX = 2;        // SWT GridLayout margins: marginHeight=1 per section, net +2
-        this.INSTANCE_LABEL_HEIGHT = 15;  // Coordinate-system lineHeight (Menlo-12: 15px)
+        this.INSTANCE_LABEL_HEIGHT = 15;
         this.TRIANGLE_WIDTH = 5;
         this.TRIANGLE_HEIGHT = 10;
         this.FONT_SIZE = 12;
         this.MARGIN = 60;  // Margin around the diagram for interface ports
         this.EMPTY_BODY_EXTRA = 10;  // extra height of the lower part when it has no ports
-        this.SCALE = 0.15;  // 4diac canvas units → SVG pixels (lineHeight/100 = 15/100)
+        this.SCALE = 0.17;  // 4diac canvas units → SVG pixels (lineHeight/100)
         this.MAPPING_BAR_HEIGHT = 7;
         this.FRAME_CLEARANCE = 20;  // minimum distance between content and frame
         this.SYSTEM_VIEWS = ["Application", "Resource"];
@@ -1219,103 +1219,28 @@ class NetworkLayoutEngine {
             instMaxY = Math.max(instMaxY, g.renderY + g.renderHeight);
         }
 
-        // Position sidebars so the gap between sidebar and FBs accommodates
-        // the dx1-based routing channels (matching 4diac IDE rendering).
-        const inputPortNames = new Set(inputs.map(p => p.name));
-        const outputPortNames = new Set(outputs.map(p => p.name));
+        // 4diac IDE starts the area of a type at a multiple of 400 px (486 px here, where a
+        // line has 17 px instead of 14) and ends it at one. The left bar stands at the start,
+        // so the lines from it have a fixed place relative to the blocks.
+        const base = 486;
+        const extents = [...model.instances.map(i => this._instanceXExtent(i)),
+            ...model.groups.map(g => [g.renderX, g.renderX + g.renderWidth])];
+        if (extents.length === 0) extents.push([instMinX, instMaxX]);
+        const left = Math.min(...extents.map(([l]) => l)) - model.canvasOriginX - inputSidebarW;
+        const start = left < 0 ? (Math.trunc(left / base) - 1) * base : 0;
+        const inputSidebarLeft = model.canvasOriginX + start;
+        const inputSidebarRight = inputSidebarLeft + inputSidebarW;
 
-        const instanceMapTmp = {};
-        for (const inst of model.instances) instanceMapTmp[inst.name] = inst;
-
-        // --- Input (left) sidebar positioning ---
-        // Only consider connections whose turn point falls between sidebar and dest FB.
-        let maxTurnOffset = 0;
+        // The right bar stands behind all blocks and behind the lines that turn there.
+        let right = Math.max(...extents.map(([, r]) => r));
+        const blocks = Object.fromEntries(model.instances.map(i => [i.name, i]));
         for (const conn of model.connections) {
-            const srcParts = _splitEndpoint(conn.source);
-            if (srcParts.length === 1 && inputPortNames.has(srcParts[0]) && conn.dx1 !== 0) {
-                const dx1Px = conn.dx1 * this.SCALE;
-                const dstParts = _splitEndpoint(conn.destination);
-                if (dstParts.length === 2) {
-                    const dstInst = instanceMapTmp[dstParts[0]];
-                    if (dstInst) {
-                        const distToDest = dstInst.renderX - instMinX;
-                        if (dx1Px <= distToDest * 0.5) {
-                            maxTurnOffset = Math.max(maxTurnOffset, dx1Px);
-                        }
-                    }
-                }
-            }
+            const [block, port] = _splitEndpoint(conn.source);
+            const at = port && blocks[block]?.portPositions[port];
+            if (at && conn.dx1 > 0) right = Math.max(right, at[0] + conn.dx1 * this.SCALE);
         }
-        const sidebarPaddingLeft = 20;
-        const sidebarGapLeft = maxTurnOffset + sidebarPaddingLeft;
-        let inputSidebarRight = instMinX - sidebarGapLeft;
-
-        // Check if any connection turn points from the sidebar would overshoot
-        // past their destination FB.  Shift all instances right if needed.
-        let maxOvershoot = 0;
-        for (const conn of model.connections) {
-            const srcParts = _splitEndpoint(conn.source);
-            if (srcParts.length === 1 && inputPortNames.has(srcParts[0]) && conn.dx1 !== 0) {
-                const dx1Px = conn.dx1 * this.SCALE;
-                const dstParts = _splitEndpoint(conn.destination);
-                if (dstParts.length === 2) {
-                    const dstInst = instanceMapTmp[dstParts[0]];
-                    if (dstInst) {
-                        const turnX = inputSidebarRight + dx1Px;
-                        const overshoot = turnX - dstInst.renderX;
-                        if (overshoot > 0) {
-                            maxOvershoot = Math.max(maxOvershoot, overshoot);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (maxOvershoot > 0) {
-            const shift = maxOvershoot + 91;
-            for (const inst of model.instances) {
-                inst.renderX += shift;
-                for (const pname in inst.portPositions) {
-                    inst.portPositions[pname][0] += shift;
-                }
-            }
-            for (const group of model.groups) group.renderX += shift;
-            instMinX += shift;
-            instMaxX += shift;
-            model.canvasOriginX += shift;
-        }
-
-        const inputSidebarLeft = inputSidebarRight - inputSidebarW;
-
-        // --- Output (right) sidebar positioning ---
-        // Find the max turn-point offset (rightward from inst_max_x)
-        // for FB→interface connections whose turn point extends past the
-        // rightmost FB edge.
-        let maxRightTurnOffset = 0;
-        for (const conn of model.connections) {
-            const dstParts = _splitEndpoint(conn.destination);
-            if (dstParts.length === 1 && outputPortNames.has(dstParts[0]) && conn.dx1 !== 0) {
-                const srcParts = _splitEndpoint(conn.source);
-                if (srcParts.length === 2) {
-                    const srcInst = instanceMapTmp[srcParts[0]];
-                    if (srcInst) {
-                        const portName = srcParts[1];
-                        if (srcInst.portPositions && srcInst.portPositions[portName]) {
-                            const srcX = srcInst.portPositions[portName][0];
-                            const dx1Px = conn.dx1 * this.SCALE;
-                            const turnX = srcX + dx1Px;
-                            const offsetFromRight = turnX - instMaxX;
-                            if (offsetFromRight > 0) {
-                                maxRightTurnOffset = Math.max(maxRightTurnOffset, offsetFromRight);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        const sidebarPaddingRight = 20;
-        const sidebarGapRight = maxRightTurnOffset + sidebarPaddingRight;
-        const outputSidebarLeft = instMaxX + sidebarGapRight;
+        const used = right + 20 + outputSidebarW - inputSidebarLeft;
+        const outputSidebarLeft = inputSidebarLeft + Math.max(Math.floor(used / base) + 1, 3) * base - outputSidebarW;
 
         const sidebarRowH = 17; // spacing for sidebar port names (= lineHeight for TGL 0-17 @ 12pt)
         const topPad = 29; // space above first port: int(lineHeight * 1.75) = int(17 * 1.75)
@@ -1399,6 +1324,13 @@ class NetworkLayoutEngine {
         const MIN_NETWORK_HEIGHT = 574;
 
         // Compute the inner network area (between sidebar edges)
+        // From the header separator to the first interface port: level with the first port of
+        // a block at y = 255, as in 4diac IDE.
+        const PORT_TOP_PAD = 43.85;
+        const elementsY = [
+            ...model.instances.map(i => [i.renderY - this.INSTANCE_LABEL_HEIGHT, i.renderY + i.blockHeight]),
+            ...model.groups.map(g => [g.renderY, g.renderY + g.renderHeight]),
+        ];
         const inputSW = model.inputSidebarRect ? model.inputSidebarRect.w : 0;
         const outputSW = model.outputSidebarRect ? model.outputSidebarRect.w : 0;
         const networkLeft = contentLeft + inputSW;
@@ -1416,7 +1348,7 @@ class NetworkLayoutEngine {
 
         if (networkW < MIN_NETWORK_WIDTH) {
             const extra = MIN_NETWORK_WIDTH - networkW;
-            const shiftX = extra / 2;
+            const shiftX = model.interfacePorts.length ? 0 : extra / 2; // the bars have their place
             // Center FB instances within the expanded network area
             for (const inst of model.instances) {
                 inst.renderX += shiftX;
@@ -1449,14 +1381,28 @@ class NetworkLayoutEngine {
         const borderW = contentRight - contentLeft;
 
         const headerX = borderX;
-        const headerY = contentTop - borderPadV - HEADER_HEIGHT;
+        let headerY = contentTop - borderPadV - HEADER_HEIGHT;
+        let areaBottom = contentBottom + borderPadV;
+        // 4diac IDE starts the area of a type at a multiple of 200 px (243 px here, where a
+        // line has 17 px instead of 14) and ends it at one, so the interface ports have a fixed height relative to the blocks. A
+        // block can therefore be placed such that its lines run straight to the ports.
+        if (model.interfacePorts.length && elementsY.length && !this.SYSTEM_VIEWS.includes(model.rootType)) {
+            const base = 243;
+            const top = Math.min(...elementsY.map(([t]) => t)) - model.canvasOriginY - HEADER_HEIGHT;
+            const bottom = Math.max(...elementsY.map(([, b]) => b)) - model.canvasOriginY;
+            const start = top < 0 ? (Math.trunc(top / base) - 1) * base : 0;
+            const rows = Math.max(...["input", "output"].map(d => model.interfacePorts.filter(p => p.direction === d).length));
+            const used = Math.max(bottom - start, HEADER_HEIGHT + PORT_TOP_PAD + rows * 17);
+            headerY = model.canvasOriginY + start;
+            areaBottom = headerY + Math.max(Math.floor(used / base) + 1, 3) * base;
+        }
         const headerW = borderW;
         const headerH = HEADER_HEIGHT;
 
         model.headerRect = { x: headerX, y: headerY, w: headerW, h: headerH };
 
         const borderY = headerY;
-        const borderH = (contentBottom + borderPadV) - headerY;
+        const borderH = areaBottom - headerY;
 
         model.outerBorderRect = { x: borderX, y: borderY, w: borderW, h: borderH };
 
@@ -1475,7 +1421,7 @@ class NetworkLayoutEngine {
         // Reposition interface port labels relative to header_bottom so they
         // stay near the top of the sidebar regardless of border_pad_v.
         const sidebarRowH2 = 17;
-        const labelTopPad = 35; // gap from header separator to first label
+        const labelTopPad = PORT_TOP_PAD;
         const inputs2 = model.interfacePorts.filter(p => p.direction === 'input');
         const outputs2 = model.interfacePorts.filter(p => p.direction === 'output');
         inputs2.forEach((port, i) => {
@@ -1689,7 +1635,7 @@ function curvePoint(points, t) {
 
 class ConnectionRouter {
     constructor() {
-        this.SCALE = 0.15;  // Must match layout engine scale
+        this.SCALE = 0.17;  // Must match layout engine scale
     }
 
     route(conn, model, instanceMap, interfaceMap) {

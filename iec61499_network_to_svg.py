@@ -1170,20 +1170,20 @@ class NetworkLayoutEngine:
 
     # Layout constants – calibrated to match 4diac IDE at 100 % zoom
     # Visual lineHeight = 17 (TGL 0-17_std @ 12pt port-to-port spacing)
-    # Coordinate SCALE = 0.15 (Menlo-12 lineHeight=15: 15/100 = 0.15, confirmed
-    #   by retina measurement: all 9 pairwise Y-axis checks give exactly 0.15)
+    # Coordinate SCALE = 0.17: a line is 100 units (IEC 61499-2, Annex B.1) and one row of
+    #   ports, as in 4diac IDE with its default fonts. Ports a row apart are 100 units apart.
     PORT_ROW_HEIGHT = 17
     BLOCK_PADDING = 10
     NAME_SECTION_HEIGHT = 14  # notch height matching 4diac IDE
     BLOCK_MARGIN_PX = 2       # SWT GridLayout margins: marginHeight=1 per section, net +2
-    INSTANCE_LABEL_HEIGHT = 15  # Coordinate-system lineHeight (Menlo-12: 15px)
+    INSTANCE_LABEL_HEIGHT = 15
     CONNECTOR_WIDTH = 10
     TRIANGLE_WIDTH = 5
     TRIANGLE_HEIGHT = 10
     FONT_SIZE = 12
     MARGIN = 60           # Margin around the diagram for interface ports
     EMPTY_BODY_EXTRA = 10  # extra height of the lower part when it has no ports
-    SCALE = 0.15          # 4diac canvas units → SVG pixels (lineHeight/100 = 15/100)
+    SCALE = 0.17          # 4diac canvas units → SVG pixels (lineHeight/100)
     MAPPING_BAR_HEIGHT = 7
     FRAME_CLEARANCE = 20  # minimum distance between content and frame
     SYSTEM_VIEWS = ("Application", "Resource")
@@ -1530,115 +1530,29 @@ class NetworkLayoutEngine:
             inst_min_y = min(inst_min_y, g.render_y)
             inst_max_y = max(inst_max_y, g.render_y + g.render_height)
 
-        # Position sidebars based on dx1-derived turn points.
-        #
-        # Input (left) sidebar:
-        #   turn_x = sidebar_right + dx1 * SCALE
-        #   Each turn must fit before its destination FB, giving a per-connection
-        #   constraint: sidebar_right < dest_FB_left - dx1 * SCALE.
-        #   We use the tightest constraint (minimum) and apply a 0.88 factor
-        #   to match 4diac IDE, which lets the largest turns extend slightly
-        #   past the closest FB (drawn behind it).
-        #
-        # Output (right) sidebar:
-        #   turn_x = src_port_x + dx1 * SCALE
-        #   The sidebar must be to the RIGHT of ALL turn points.
-        #   We take the maximum turn_x and add padding.
-        input_port_names = {p.name for p in inputs}
-        output_port_names = {p.name for p in outputs}
-        instance_map_tmp = {inst.name: inst for inst in model.instances}
+        # 4diac IDE starts the area of a type at a multiple of 400 px (486 px here, where a
+        # line has 17 px instead of 14) and ends it at one. The left bar stands at the start,
+        # so the lines from it have a fixed place relative to the blocks.
+        base = 486
+        extents = [self._instance_x_extent(i) for i in model.instances]
+        extents += [(g.render_x, g.render_x + g.render_width) for g in model.groups]
+        extents = extents or [(inst_min_x, inst_max_x)]
+        left = min(l for l, _ in extents) - model.canvas_origin_x - input_sidebar_w
+        start = (int(left / base) - 1) * base if left < 0 else 0
+        input_sidebar_left = model.canvas_origin_x + start
+        input_sidebar_right = input_sidebar_left + input_sidebar_w
 
-        # --- Input (left) sidebar positioning ---
-        # The sidebar must be left of all connection turn points that run between
-        # it and the leftmost blocks.  For each interface→FB connection, the turn
-        # point is at sidebar_right + dx1 * SCALE.  We only consider connections
-        # whose turn point would actually fall left of the destination FB (i.e.
-        # dx1 * SCALE < dest_render_x - sidebar_right).  Since we don't know
-        # sidebar_right yet, we filter by dx1 * SCALE < dest_render_x - inst_min_x
-        # (turn point is left of the dest FB relative to the network left edge).
-        # Only consider turn points that fall between the sidebar and the
-        # destination FB.  The turn point is at sidebar_right + dx1_px; it must
-        # be left of the destination FB: dx1_px < dest_render_x - sidebar_right.
-        # Since sidebar_right ≈ inst_min_x - gap, we approximate the filter as:
-        # the turn point should be closer to the sidebar than to the dest FB,
-        # i.e. dx1_px < half the distance from inst_min_x to dest FB.
-        max_turn_offset = 0.0
+        # The right bar stands behind all blocks and behind the lines that turn there.
+        right = max(r for _, r in extents)
+        blocks = {i.name: i for i in model.instances}
         for conn in model.connections:
-            src_parts = _split_endpoint(conn.source)
-            if len(src_parts) == 1 and src_parts[0] in input_port_names and conn.dx1 != 0:
-                dx1_px = conn.dx1 * self.SCALE
-                dst_parts = _split_endpoint(conn.destination)
-                if len(dst_parts) == 2:
-                    dst_inst = instance_map_tmp.get(dst_parts[0])
-                    if dst_inst:
-                        dist_to_dest = dst_inst.render_x - inst_min_x
-                        if dx1_px <= dist_to_dest * 0.5:
-                            max_turn_offset = max(max_turn_offset, dx1_px)
-
-        sidebar_padding_left = 20
-        sidebar_gap_left = max_turn_offset + sidebar_padding_left
-        input_sidebar_right = inst_min_x - sidebar_gap_left
-
-        # Check if any connection turn points from the sidebar would overshoot
-        # past their destination FB.  This happens when the leftmost FB has
-        # large dx1 values — the turn point lands inside or past the FB.
-        # In that case, shift all instances right to create room (like 4diac IDE).
-        max_overshoot = 0.0
-        for conn in model.connections:
-            src_parts = _split_endpoint(conn.source)
-            if len(src_parts) == 1 and src_parts[0] in input_port_names and conn.dx1 != 0:
-                dx1_px = conn.dx1 * self.SCALE
-                dst_parts = _split_endpoint(conn.destination)
-                if len(dst_parts) == 2:
-                    dst_inst = instance_map_tmp.get(dst_parts[0])
-                    if dst_inst:
-                        turn_x = input_sidebar_right + dx1_px
-                        overshoot = turn_x - dst_inst.render_x
-                        if overshoot > 0:
-                            max_overshoot = max(max_overshoot, overshoot)
-
-        if max_overshoot > 0:
-            # Add padding so the turn point is clearly left of the FB
-            shift = max_overshoot + 91
-            for inst in model.instances:
-                inst.render_x += shift
-                # Update port positions
-                for pname in inst.port_positions:
-                    px, py = inst.port_positions[pname]
-                    inst.port_positions[pname] = (px + shift, py)
-            for group in model.groups:
-                group.render_x += shift
-            inst_min_x += shift
-            inst_max_x += shift
-            model.canvas_origin_x += shift
-
-        input_sidebar_left = input_sidebar_right - input_sidebar_w
-
-        # --- Output (right) sidebar positioning ---
-        # Find the maximum turn-point offset (measured rightward from inst_max_x)
-        # for FB→interface connections.  Only consider turn points that fall
-        # between the source FB and a reasonable sidebar position (i.e. the turn
-        # point doesn't route far back into the network to the left).
-        max_right_turn_offset = 0.0
-        for conn in model.connections:
-            dst_parts = _split_endpoint(conn.destination)
-            if len(dst_parts) == 1 and dst_parts[0] in output_port_names and conn.dx1 != 0:
-                src_parts = _split_endpoint(conn.source)
-                if len(src_parts) == 2:
-                    src_inst = instance_map_tmp.get(src_parts[0])
-                    if src_inst:
-                        port_name = src_parts[1]
-                        if port_name in src_inst.port_positions:
-                            src_x = src_inst.port_positions[port_name][0]
-                            dx1_px = conn.dx1 * self.SCALE
-                            turn_x = src_x + dx1_px
-                            offset_from_right = turn_x - inst_max_x
-                            if offset_from_right > 0:
-                                max_right_turn_offset = max(max_right_turn_offset, offset_from_right)
-
-        sidebar_padding_right = 20
-        sidebar_gap_right = max_right_turn_offset + sidebar_padding_right
-        output_sidebar_left = inst_max_x + sidebar_gap_right
+            source = _split_endpoint(conn.source)
+            if len(source) == 2 and source[0] in blocks and conn.dx1 > 0:
+                at = blocks[source[0]].port_positions.get(source[1])
+                if at:
+                    right = max(right, at[0] + conn.dx1 * self.SCALE)
+        used = right + 20 + output_sidebar_w - input_sidebar_left
+        output_sidebar_left = input_sidebar_left + max(int(used // base) + 1, 3) * base - output_sidebar_w
         output_sidebar_right = output_sidebar_left + output_sidebar_w
 
         # Sidebar vertical extent: starts above the topmost instance area
@@ -1745,7 +1659,7 @@ class NetworkLayoutEngine:
 
         if network_w < MIN_NETWORK_WIDTH:
             extra = MIN_NETWORK_WIDTH - network_w
-            shift_x = extra / 2
+            shift_x = 0 if model.interface_ports else extra / 2  # the bars have their place
             # Center FB instances within the expanded network area
             for inst in model.instances:
                 inst.render_x += shift_x
@@ -1775,6 +1689,25 @@ class NetworkLayoutEngine:
         # Header rectangle is at the top, full width
         header_x = border_x
         header_y = content_top - border_pad_v - HEADER_HEIGHT
+        area_bottom = content_bottom + border_pad_v
+        # 4diac IDE starts the area of a type at a multiple of 200 px (243 px here, where a
+        # line has 17 px instead of 14) and ends it at one, so the interface ports have a fixed height relative to the blocks. A
+        # block can therefore be placed such that its lines run straight to the ports.
+        # From the header separator to the first interface port: level with the first port of
+        # a block at y = 255, as in 4diac IDE.
+        PORT_TOP_PAD = 43.85
+        elements_y = [(i.render_y - self.INSTANCE_LABEL_HEIGHT, i.render_y + i.block_height)
+                      for i in model.instances]
+        elements_y += [(g.render_y, g.render_y + g.render_height) for g in model.groups]
+        if model.interface_ports and elements_y and model.root_type not in self.SYSTEM_VIEWS:
+            base = 243
+            top = min(t for t, _ in elements_y) - model.canvas_origin_y - HEADER_HEIGHT
+            bottom = max(b for _, b in elements_y) - model.canvas_origin_y
+            start = (int(top / base) - 1) * base if top < 0 else 0
+            rows = max(sum(p.direction == d for p in model.interface_ports) for d in ("input", "output"))
+            used = max(bottom - start, HEADER_HEIGHT + PORT_TOP_PAD + rows * 17)
+            header_y = model.canvas_origin_y + start
+            area_bottom = header_y + max(int(used // base) + 1, 3) * base
         header_w = border_w
         header_h = HEADER_HEIGHT
 
@@ -1782,7 +1715,7 @@ class NetworkLayoutEngine:
 
         # Outer border encompasses header + content
         border_y = header_y
-        border_h = (content_bottom + border_pad_v) - header_y
+        border_h = area_bottom - header_y
 
         model.outer_border_rect = (border_x, border_y, border_w, border_h)
 
@@ -1799,7 +1732,7 @@ class NetworkLayoutEngine:
         # Reposition interface port labels relative to header_bottom so they
         # stay near the top of the sidebar regardless of border_pad_v.
         sidebar_row_h = 17
-        label_top_pad = 35  # gap from header separator to first label
+        label_top_pad = PORT_TOP_PAD
         inputs = [p for p in model.interface_ports if p.direction == "input"]
         outputs = [p for p in model.interface_ports if p.direction == "output"]
         for i, port in enumerate(inputs):
