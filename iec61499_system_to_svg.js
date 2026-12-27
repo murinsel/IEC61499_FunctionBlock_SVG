@@ -13,7 +13,7 @@
 const isNode = typeof module !== 'undefined' && module.exports;
 const net = isNode ? require('./iec61499_network_to_svg.js') : {
     BlockSizeSettings, FBInstance, NetworkLayoutEngine, NetworkModel, NetworkParser, NetworkSVGRenderer,
-    Port, TypeResolver, _commentLines, _truncateLabel, _xmlEscape, loadBlockSizeSettings, renderNetworkModel
+    Port, TypeResolver, _commentLines, _shortText, _truncateLabel, _xmlEscape, loadBlockSizeSettings, renderNetworkModel
 };
 
 const DEFAULT_COLOR = "#A0A0A0";

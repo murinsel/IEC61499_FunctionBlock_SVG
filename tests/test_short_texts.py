@@ -1,8 +1,10 @@
 """Shortened texts carry the full text as their title."""
+import json
+import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 
-from common import JS_AVAILABLE, SVG, JsConverter, PythonConverter, element, read, texts, titles
+from common import ROOT, SVG, JsConverter, PythonConverter, element, read, texts, titles
 
 VALUE = "'a &lt;long&gt; value &amp; more than fits'"
 
@@ -45,6 +47,18 @@ class PythonShortTexts(ShortTextChecks, PythonConverter, unittest.TestCase):
 
 
 class JsShortTexts(ShortTextChecks, JsConverter, unittest.TestCase):
+    def test_in_a_browser(self):
+        """There the converters are plain scripts and share their names, without require()."""
+        script = '''
+            const { JSDOM } = require("jsdom"), fs = require("fs"), vm = require("vm");
+            const dom = new JSDOM("", { runScripts: "outside-only" }), { window } = dom;
+            for (const f of ["iec61499_network_to_svg.js", "iec61499_system_to_svg.js", "iec61499_theme.js"])
+                vm.runInContext(fs.readFileSync(f, "utf8"), dom.getInternalVMContext());
+            process.stdout.write(JSON.stringify(window.convertSystemToSvgs(fs.readFileSync(0, "utf8"), {}).map((v) => v.svg)));'''
+        done = subprocess.run(["node", "-e", script], input=demo(), capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(self.full, [full for svg in json.loads(done.stdout) for full in titles(svg).values()])
+
     def test_same_as_python(self):
         js, python = self.system(demo()), PythonConverter().system(demo())
         self.assertEqual({k: titles(v) for k, v in js.items()}, {k: titles(v) for k, v in python.items()})
