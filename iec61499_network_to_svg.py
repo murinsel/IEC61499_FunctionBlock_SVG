@@ -3019,7 +3019,7 @@ class NetworkSVGRenderer:
         for name, value, is_default in values:
             py = port_y_map[name]
             display_value = _short_text(value, self.settings.max_value_label_size)
-            style = f' font-style="italic" fill="{DEFAULT_VALUE_COLOR}"' if is_default else ' fill="#000000"'
+            style = f' fill="{DEFAULT_VALUE_COLOR}"' if is_default else ' fill="#000000"'
             text_x = -3
             text_y = py + self.FONT_SIZE * 0.35
             parts.append(

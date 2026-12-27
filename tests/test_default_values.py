@@ -20,11 +20,15 @@ SYSTEM = """<System Name="S"><Application Name="A"><SubAppNetwork>
   <FB Name="Limits" Type="Limits" x="500" y="500"><Parameter Name="EMPTY" Value=""/></FB>
 </SubAppNetwork></Application></System>"""
 
+UPRIGHT, SLANTED = "TGL 0-17_std", "TGL 0-16_std"
+
 
 def values(svg: str, block: str) -> list:
-    """The texts left of the block: (text, color, style)."""
+    """The texts left of the block: (text, color, font). The font of a default is slanted by itself, like that of the
+    type name; a font-style on top would slant it twice."""
     found = [t for t in element(svg, f"fb_{block}").iter(SVG + "text") if t.get("x") == "-3"]
-    return [(t.text, t.get("fill"), t.get("font-style")) for t in found]
+    assert not any(t.get("font-style") for t in found)
+    return [(t.text, t.get("fill"), t.get("font-family").split(",")[0].strip("'")) for t in found]
 
 
 class DefaultChecks:
@@ -34,9 +38,9 @@ class DefaultChecks:
 
     def test_only_inputs_without_value_and_connection(self):
         svg = self.app()
-        gray = ("0", "#808080", "italic")
-        self.assertEqual(values(svg, "Tick"), [("T#1s", "#000000", None)])
-        self.assertEqual(values(svg, "Add"), [("5", "#000000", None), gray])
+        gray = ("0", "#808080", SLANTED)
+        self.assertEqual(values(svg, "Tick"), [("T#1s", "#000000", UPRIGHT)])
+        self.assertEqual(values(svg, "Add"), [("5", "#000000", UPRIGHT), gray])
         self.assertEqual(values(svg, "Far"), [gray])  # IN1 is connected
         self.assertEqual(values(svg, "Loose"), [gray, gray])
 
@@ -49,7 +53,7 @@ class DefaultChecks:
             Path(folder, "Limits.fbt").write_text(LIMITS, encoding="utf-8")
             svg = self.app(SYSTEM, lib=Path(folder))
         self.assertEqual([v[0] for v in values(svg, "Limits")], ["0.0", "LT#40ms", '"a < b"', "FALSE"])
-        self.assertTrue(all(v[1:] == ("#808080", "italic") for v in values(svg, "Limits")))
+        self.assertTrue(all(v[1:] == ("#808080", SLANTED) for v in values(svg, "Limits")))
 
 
 class PythonDefaults(DefaultChecks, PythonConverter, unittest.TestCase):

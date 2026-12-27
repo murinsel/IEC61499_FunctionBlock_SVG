@@ -2530,7 +2530,7 @@ class NetworkSVGRenderer {
             parts.push(
                 `      <text x="${textX}" y="${textY.toFixed(1)}"` +
                 ` font-family="${isDefault ? this.FONT_FAMILY_ITALIC : this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"` +
-                (isDefault ? ` font-style="italic" fill="${DEFAULT_VALUE_COLOR}"` : ` fill="#000000"`) +
+                (isDefault ? ` fill="${DEFAULT_VALUE_COLOR}"` : ` fill="#000000"`) +
                 ` text-anchor="end">${displayValue}</text>`);
         }
 
