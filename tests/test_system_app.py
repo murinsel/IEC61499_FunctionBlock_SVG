@@ -107,6 +107,15 @@ class AppChecks:
         self.assertEqual(len(connection_lines(self.app(xml=xml))), 4)
         self.assertIn("Gone.IN1", self.warnings)
 
+    def test_names_with_markup_characters(self):
+        name, type_name = 'A"<b>&', 'T&<"'
+        entities = "A&quot;&lt;b&gt;&amp;"
+        xml = read("Demo.sys").replace('<FB Name="Loose" Type="Adder"', f'<FB Name="{entities}" Type="T&amp;&lt;&quot;"')
+        svg = self.app(xml=xml.replace('Destination="Loose.REQ"', f'Destination="{entities}.REQ"'))
+        self.assertIn(name, instance_ids(svg))  # parsing also shows that the drawing is well formed
+        self.assertIn(name, texts(svg))
+        self.assertIn(type_name, texts(svg))
+
     def test_missing_fb_type_infers_ports(self):
         svg = self.system(read("Demo.sys"), lib=None, view="app", name="Main")[("app", "Main")]
         labels = texts(svg)

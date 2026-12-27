@@ -2538,7 +2538,7 @@ class NetworkSVGRenderer:
         x = inst.render_x
         y = inst.render_y
 
-        element_id = inst.name.replace("/", ".")
+        element_id = _xml_escape(inst.name.replace("/", "."))
         parts.append(f'    <g id="fb_{element_id}" transform="translate({x:.1f}, {y:.1f})">')
 
         # Block outline
@@ -2716,7 +2716,7 @@ class NetworkSVGRenderer:
             fill="#87CEEB" stroke="#1565C0" stroke-width="1"/>{icon_content}
       <text x="{text_x}" y="{center_y + 4}"
             font-family="{self.FONT_FAMILY_ITALIC}" font-size="{self.FONT_SIZE}"
-            fill="#000000">{short_type}</text>'''
+            fill="#000000">{_xml_escape(short_type)}</text>'''
 
     @staticmethod
     def _mini_fb_path(x: float, y: float, w: float, h: float) -> str:
@@ -2755,7 +2755,7 @@ class NetworkSVGRenderer:
         return f'''      <!-- Instance Name -->
       <text x="{label_x}" y="{label_y}"
             font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-            fill="#000000" text-anchor="middle">{inst.label}</text>'''
+            fill="#000000" text-anchor="middle">{_xml_escape(inst.label)}</text>'''
 
     def _render_mapping_bar(self, inst: FBInstance) -> str:
         """Bar in the device color along the bottom edge of a mapped block."""

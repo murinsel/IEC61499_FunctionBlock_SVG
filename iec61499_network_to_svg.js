@@ -2127,7 +2127,7 @@ class NetworkSVGRenderer {
     // Instance rendering
     _renderInstance(inst) {
         const parts = [];
-        parts.push(`    <g id="fb_${inst.name.replace("/", ".")}" transform="translate(${inst.renderX.toFixed(1)}, ${inst.renderY.toFixed(1)})">`);
+        parts.push(`    <g id="fb_${_xmlEscape(inst.name.replace("/", "."))}" transform="translate(${inst.renderX.toFixed(1)}, ${inst.renderY.toFixed(1)})">`);
         parts.push(this._renderBlockOutline(inst));
         if (inst.mappingColor) parts.push(this._renderMappingBar(inst));
         parts.push(this._renderNameSection(inst));
@@ -2241,7 +2241,7 @@ class NetworkSVGRenderer {
             fill="#87CEEB" stroke="#1565C0" stroke-width="1"/>${iconContent}
       <text x="${textX}" y="${centerY + 4}"
             font-family="${this.FONT_FAMILY_ITALIC}" font-size="${this.FONT_SIZE}"
-            fill="#000000">${shortType}</text>`;
+            fill="#000000">${_xmlEscape(shortType)}</text>`;
     }
 
     _miniFbPath(x, y, w, h) {
@@ -2256,7 +2256,7 @@ class NetworkSVGRenderer {
         return `      <!-- Instance Name -->
       <text x="${labelX}" y="${labelY}"
             font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-            fill="#000000" text-anchor="middle">${inst.label}</text>`;
+            fill="#000000" text-anchor="middle">${_xmlEscape(inst.label)}</text>`;
     }
 
     // Bar in the device color along the bottom edge of a mapped block.
