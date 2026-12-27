@@ -126,6 +126,14 @@ class CurveAtAllDistances(unittest.TestCase):
                 self.assertGreater(smallest, 30, (dx, dy, path))
                 self.assertEqual(len(points), LINK_STEPS + 1)
 
+    def test_not_through_the_notches_of_a_block_between(self):
+        source, between, target = (FBInstance(n, render_x=0, render_y=y, block_width=100, block_height=120)
+                                   for n, y in (("A", 700), ("B", 350), ("C", 0)))
+        points = link_curve(source, target, [source, between, target])[1]
+        self.assertFalse([p for p in points if 0 < p[0] < 100 and 350 < p[1] < 470])
+        points = link_curve(source, target, [source, target])[1]
+        self.assertTrue([p for p in points if abs(p[0] - 41) < 1 and abs(p[1] - 350) < 1])
+
 
 class PythonLinks(LinkChecks, PythonConverter, unittest.TestCase):
     pass

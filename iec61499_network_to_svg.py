@@ -19,7 +19,7 @@ import math
 import os
 from pathlib import Path
 from dataclasses import dataclass, field
-from typing import Optional, Dict, List, Tuple
+from typing import Optional, Dict, List, Sequence, Tuple
 
 # Try to import Pillow for accurate text measurement
 try:
@@ -1831,7 +1831,7 @@ class NetworkLayoutEngine:
                 ys.append(py)
 
         for link in model.links:
-            for px, py in link_curve(instance_map[link["source"]], instance_map[link["target"]])[1]:
+            for px, py in link_curve(instance_map[link["source"]], instance_map[link["target"]], model.instances)[1]:
                 xs.extend((px - LINK_WIDTH / 2, px + LINK_WIDTH / 2))
                 ys.extend((py - LINK_WIDTH / 2, py + LINK_WIDTH / 2))
 
@@ -1912,12 +1912,14 @@ LINK_COLOR = "#5B8DEF"
 LINK_STEPS = 40
 
 
-def link_curve(source: FBInstance, target: FBInstance) -> Tuple[str, List[Tuple[float, float]], Tuple[float, float], float]:
+def link_curve(source: FBInstance, target: FBInstance, blocks: Sequence[FBInstance] = ()
+               ) -> Tuple[str, List[Tuple[float, float]], Tuple[float, float], float]:
     """Return the course of a band: path data, points along it, its end and the tip of the arrow.
 
     Both ends are in the notches beside the type name: no pin, no parameter and no connection is there.
     Like a wire in Grasshopper it leaves and arrives level and swings between. To the right that is one Bezier curve.
-    With the target below or behind, one curve would have kinks: there it is two equal halves that meet in the middle.
+    With the target below or behind, one curve would have kinks: there it is two halves. They meet halfway or, if blocks
+    are in the way there, at another height: a band that is level with the notches of a block would seem to end in it.
     """
     y1, y2 = (i.render_y + (i.name_section_top + i.name_section_bottom) / 2 for i in (source, target))
     x1 = source.render_x + source.block_width - 9
@@ -1925,24 +1927,35 @@ def link_curve(source: FBInstance, target: FBInstance) -> Tuple[str, List[Tuple[
     x2 = tip - LINK_ARROW
     dx, down, dy = x2 - x1, -1 if y2 < y1 else 1, abs(y2 - y1)
     back = max(0, -dx)
+
+    def halves(share: float, handles, angle: float) -> list:
+        """share: part of the height that the first half takes; handles: at the end and in the middle of a half."""
+        mx, my, cos, sin = (x1 + x2) / 2, y1 + (y2 - y1) * share, math.cos(angle), down * math.sin(angle)
+        (outer1, inner1), (outer2, inner2) = handles(share * dy), handles((1 - share) * dy)
+        return [[(x1, y1), (x1 + outer1, y1), (mx - inner1 * cos, my - inner1 * sin), (mx, my)],
+                [(mx, my), (mx + inner2 * cos, my + inner2 * sin), (x2 - outer2, y2), (x2, y2)]]
+
+    def points_of(curves: list) -> list:
+        steps = LINK_STEPS // len(curves)
+        return [(x1, y1)] + [curve_point(curve, n / steps) for curve in curves for n in range(1, steps + 1)]
+
+    others = [b for b in blocks if b is not source and b is not target]
+
+    def hits(curves: list) -> int:
+        return sum(any(b.render_x < x < b.render_x + b.block_width and b.render_y - 20 < y < b.render_y + b.block_height + 6
+                       for b in others) for x, y in points_of(curves))
+
     if dx >= max(100, dy / 4):
         bend = math.hypot(dx, dy) / 2
         curves = [[(x1, y1), (x1 + bend, y1), (x2 - bend, y2), (x2, y2)]]
+    elif dy < 240 + 0.4 * back:
+        # Nearly level: a loop on each side, steep in the middle. The numbers give wide bends at all distances.
+        curves = halves(0.5, lambda _: (395 + 0.07 * back, 460 + 1.04 * back), 1.63)
     else:
-        # Handles at the end and in the middle, and the direction there. Far apart in height: an S that runs level
-        # through the middle. Otherwise a loop on each side, steep in the middle. The numbers give wide bends at all
-        # distances.
-        if dy < 240 + 0.4 * back:
-            outer, inner, angle = 395 + 0.07 * back, 460 + 1.04 * back, 1.63
-        else:
-            outer, inner, angle = dy / 3, dy / 3 + 0.45 * back, math.pi
-        mx, my, hx, hy = (x1 + x2) / 2, (y1 + y2) / 2, inner * math.cos(angle), down * inner * math.sin(angle)
-        curves = [[(x1, y1), (x1 + outer, y1), (mx - hx, my - hy), (mx, my)],
-                  [(mx, my), (mx + hx, my + hy), (x2 - outer, y2), (x2, y2)]]
-    steps = LINK_STEPS // len(curves)
-    points = [(x1, y1)] + [curve_point(curve, n / steps) for curve in curves for n in range(1, steps + 1)]
+        curves = min((halves(share, lambda height: (height * 2 / 3, height * 2 / 3 + 0.45 * back), math.pi)
+                      for share in (0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65)), key=hits)
     path = f"M {x1:.1f},{y1:.1f}" + "".join(" C " + " ".join(f"{x:.1f},{y:.1f}" for x, y in c[1:]) for c in curves)
-    return path, points, (x2, y2), tip
+    return path, points_of(curves), (x2, y2), tip
 
 
 def curve_point(points: List[Tuple[float, float]], t: float) -> Tuple[float, float]:
@@ -2658,7 +2671,7 @@ class NetworkSVGRenderer:
         """The colors come from the caller and are the same in every theme."""
         parts = ['  <g id="links">']
         for link in model.links:
-            path, _, (x, y), tip = link_curve(instance_map[link["source"]], instance_map[link["target"]])
+            path, _, (x, y), tip = link_curve(instance_map[link["source"]], instance_map[link["target"]], model.instances)
             color = _xml_escape(link.get("color") or LINK_COLOR)
             parts.append(f'    <path d="{path}" fill="none" stroke="{color}" stroke-width="{LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>')
             parts.append(f'    <polygon points="{x:.1f},{y - 8:.1f} {tip:.1f},{y:.1f} {x:.1f},{y + 8:.1f}" fill="{color}" fill-opacity="0.6" data-theme="fixed"/>')
@@ -2675,7 +2688,7 @@ class NetworkSVGRenderer:
         for link in model.links:
             if not link.get("label"):
                 continue
-            _, points, _, _ = link_curve(instance_map[link["source"]], instance_map[link["target"]])
+            _, points, _, _ = link_curve(instance_map[link["source"]], instance_map[link["target"]], model.instances)
             half = self._measure_text(link["label"]) / 2 + 3
             boxes = [(x - half, y - 9, x + half, y + 9)
                      for x, y in (points[round(t * LINK_STEPS)] for t in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8))]

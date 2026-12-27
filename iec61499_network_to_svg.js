@@ -1515,7 +1515,7 @@ class NetworkLayoutEngine {
         }
 
         for (const link of model.links) {
-            for (const [px, py] of linkCurve(instanceMap[link.source], instanceMap[link.target]).points) {
+            for (const [px, py] of linkCurve(instanceMap[link.source], instanceMap[link.target], model.instances).points) {
                 xs.push(px - LINK_WIDTH / 2, px + LINK_WIDTH / 2);
                 ys.push(py - LINK_WIDTH / 2, py + LINK_WIDTH / 2);
             }
@@ -1614,30 +1614,48 @@ const LINK_STEPS = 40;
 // The course of a band: path data, points along it, its end and the tip of the arrow. Both ends are in the notches beside
 // the type name: no pin, no parameter and no connection is there.
 // Like a wire in Grasshopper it leaves and arrives level and swings between. To the right that is one Bezier curve. With
-// the target below or behind, one curve would have kinks: there it is two equal halves that meet in the middle.
-function linkCurve(source, target) {
+// the target below or behind, one curve would have kinks: there it is two halves. They meet halfway or, if blocks are in
+// the way there, at another height: a band that is level with the notches of a block would seem to end in it.
+function linkCurve(source, target, blocks = []) {
     const middle = inst => inst.renderY + (inst.nameSectionTop + inst.nameSectionBottom) / 2;
     const x1 = source.renderX + source.blockWidth - 9, y1 = middle(source);
     const tip = target.renderX + 7, x2 = tip - LINK_ARROW, y2 = middle(target);
     const dx = x2 - x1, down = y2 < y1 ? -1 : 1, dy = Math.abs(y2 - y1), back = Math.max(0, -dx);
+
+    // share: part of the height that the first half takes; outer, inner: handles at the end and in the middle of a half
+    const halves = (share, handles, angle) => {
+        const mx = (x1 + x2) / 2, my = y1 + (y2 - y1) * share, cos = Math.cos(angle), sin = down * Math.sin(angle);
+        const [[outer1, inner1], [outer2, inner2]] = [handles(share * dy), handles((1 - share) * dy)];
+        return [[[x1, y1], [x1 + outer1, y1], [mx - inner1 * cos, my - inner1 * sin], [mx, my]],
+                [[mx, my], [mx + inner2 * cos, my + inner2 * sin], [x2 - outer2, y2], [x2, y2]]];
+    };
+    const pointsOf = curves => {
+        const points = [[x1, y1]], steps = LINK_STEPS / curves.length;
+        for (const curve of curves) for (let n = 1; n <= steps; n++) points.push(curvePoint(curve, n / steps));
+        return points;
+    };
+    const others = blocks.filter(b => b !== source && b !== target);
+    const hits = curves => pointsOf(curves).filter(([x, y]) => others.some(b =>
+        x > b.renderX && x < b.renderX + b.blockWidth && y > b.renderY - 20 && y < b.renderY + b.blockHeight + 6)).length;
+
     let curves;
     if (dx >= Math.max(100, dy / 4)) {
         const bend = Math.hypot(dx, dy) / 2;
         curves = [[[x1, y1], [x1 + bend, y1], [x2 - bend, y2], [x2, y2]]];
+    } else if (dy < 240 + 0.4 * back) {
+        // Nearly level: a loop on each side, steep in the middle. The numbers give wide bends at all distances.
+        curves = halves(0.5, () => [395 + 0.07 * back, 460 + 1.04 * back], 1.63);
     } else {
-        // Handles at the end and in the middle, and the direction there. Far apart in height: an S that runs level through
-        // the middle. Otherwise a loop on each side, steep in the middle. The numbers give wide bends at all distances.
-        const isLoop = dy < 240 + 0.4 * back;
-        const [outer, inner, angle] = isLoop ? [395 + 0.07 * back, 460 + 1.04 * back, 1.63] : [dy / 3, dy / 3 + 0.45 * back, Math.PI];
-        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, hx = inner * Math.cos(angle), hy = down * inner * Math.sin(angle);
-        curves = [[[x1, y1], [x1 + outer, y1], [mx - hx, my - hy], [mx, my]],
-                  [[mx, my], [mx + hx, my + hy], [x2 - outer, y2], [x2, y2]]];
+        let fewest = Infinity;
+        for (const share of [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65]) {
+            const candidate = halves(share, height => [height * 2 / 3, height * 2 / 3 + 0.45 * back], Math.PI);
+            const count = hits(candidate);
+            if (count < fewest) [fewest, curves] = [count, candidate];
+        }
     }
     const text = ([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`;
-    const steps = LINK_STEPS / curves.length;
-    const points = [[x1, y1]];
-    for (const curve of curves) for (let n = 1; n <= steps; n++) points.push(curvePoint(curve, n / steps));
-    return { d: `M ${text([x1, y1])}` + curves.map(c => ` C ${c.slice(1).map(text).join(" ")}`).join(""), points, end: [x2, y2], tip };
+    const d = `M ${text([x1, y1])}` + curves.map(c => ` C ${c.slice(1).map(text).join(" ")}`).join("");
+    return { d, points: pointsOf(curves), end: [x2, y2], tip };
 }
 
 function curvePoint(points, t) {
@@ -2244,7 +2262,7 @@ class NetworkSVGRenderer {
     _renderLinks(model, instanceMap) {
         const parts = ['  <g id="links">'];
         for (const link of model.links) {
-            const { d, end: [x, y], tip } = linkCurve(instanceMap[link.source], instanceMap[link.target]);
+            const { d, end: [x, y], tip } = linkCurve(instanceMap[link.source], instanceMap[link.target], model.instances);
             const color = _xmlEscape(link.color || LINK_COLOR);
             parts.push(`    <path d="${d}" fill="none" stroke="${color}" stroke-width="${LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>`);
             parts.push(`    <polygon points="${x.toFixed(1)},${(y - 8).toFixed(1)} ${tip.toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${(y + 8).toFixed(1)}" fill="${color}" fill-opacity="0.6" data-theme="fixed"/>`);
@@ -2262,7 +2280,7 @@ class NetworkSVGRenderer {
         const parts = ['  <g id="link_labels">'];
         for (const link of model.links) {
             if (!link.label) continue;
-            const { points } = linkCurve(instanceMap[link.source], instanceMap[link.target]);
+            const { points } = linkCurve(instanceMap[link.source], instanceMap[link.target], model.instances);
             const half = this._measureText(link.label) / 2 + 3;
             const boxes = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8].map(t => {
                 const [x, y] = points[Math.round(t * LINK_STEPS)];
