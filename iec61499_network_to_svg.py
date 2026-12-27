@@ -388,6 +388,7 @@ class NetworkModel:
     canvas_origin_x: float = 0   # pixel x corresponding to canvas x=0
     canvas_origin_y: float = 0   # pixel y corresponding to canvas y=0
     extra_svg: str = ""          # pre-rendered content drawn inside the frame
+    links: List[dict] = field(default_factory=list)  # source, target, label, color: instance names, drawn as bands
 
 
 # ===========================================================================
@@ -1734,6 +1735,11 @@ class NetworkLayoutEngine:
                 xs.append(px)
                 ys.append(py)
 
+        for link in model.links:
+            for px, py in link_curve(instance_map[link["source"]], instance_map[link["target"]])[0]:
+                xs.append(px)
+                ys.extend((py - LINK_WIDTH / 2, py + LINK_WIDTH / 2))
+
         if system_view:
             for inst in model.instances:
                 xs.extend(self._instance_x_extent(inst))
@@ -1793,6 +1799,36 @@ class NetworkLayoutEngine:
             return 0, 0, 100, 100
 
         return min(all_x), min(all_y), max(all_x), max(all_y)
+
+
+# ===========================================================================
+# Links
+# ===========================================================================
+
+# Data can flow between two blocks without a connection, by an address or a name. A band shows that: wide, pale and
+# behind everything else, so that nobody takes it for a connection. Dashed lines are none either: in the 4diac IDE
+# they are connections that cannot be fulfilled.
+LINK_WIDTH = 12
+LINK_ARROW = 16
+LINK_COLOR = "#5B8DEF"
+
+
+def link_curve(source: FBInstance, target: FBInstance) -> Tuple[List[Tuple[float, float]], float]:
+    """Return the four points of the Bezier curve and the tip of the arrow.
+
+    Both ends are in the notches beside the type name: no pin, no parameter and no connection is there.
+    """
+    y1, y2 = (i.render_y + (i.name_section_top + i.name_section_bottom) / 2 for i in (source, target))
+    x1 = source.render_x + source.block_width - 9
+    tip = target.render_x + 7
+    x2 = tip - LINK_ARROW
+    bend = max(80, (x2 - x1) * 0.45)
+    return [(x1, y1), (x1 + bend, y1), (x2 - bend, y2), (x2, y2)], tip
+
+
+def curve_point(points: List[Tuple[float, float]], t: float) -> Tuple[float, float]:
+    weights = [(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t ** 2 * (1 - t), t ** 3]
+    return tuple(sum(w * p[axis] for w, p in zip(weights, points)) for axis in (0, 1))
 
 
 # ===========================================================================
@@ -2400,6 +2436,9 @@ class NetworkSVGRenderer:
                 conn._iface_index = right_idx
                 right_idx += 1
 
+        if model.links:
+            parts.append(self._render_links(model, instance_map))
+
         # Render connections first (behind blocks)
         router = ConnectionRouter()
         parts.append('  <g id="connections">')
@@ -2422,6 +2461,9 @@ class NetworkSVGRenderer:
         for inst in model.instances:
             parts.append(self._render_instance(inst))
         parts.append('  </g>')
+
+        if any(link.get("label") for link in model.links):
+            parts.append(self._render_link_labels(model, layout, instance_map))
 
         if model.extra_svg:
             parts.append(model.extra_svg)
@@ -2450,6 +2492,43 @@ class NetworkSVGRenderer:
 <svg xmlns="http://www.w3.org/2000/svg"
      viewBox="{vb_x:.1f} {vb_y:.1f} {vb_w:.1f} {vb_h:.1f}"
      width="{vb_w:.0f}" height="{vb_h:.0f}">{self.FONT_FACE_STYLE}{shadow_defs}'''
+
+    # ----- Links -----
+
+    def _render_links(self, model: NetworkModel, instance_map: dict) -> str:
+        """The colors come from the caller and are the same in every theme."""
+        parts = ['  <g id="links">']
+        for link in model.links:
+            points, tip = link_curve(instance_map[link["source"]], instance_map[link["target"]])
+            start, c1, c2, end = (f"{x:.1f},{y:.1f}" for x, y in points)
+            x, y = points[3]
+            color = _xml_escape(link.get("color") or LINK_COLOR)
+            parts.append(f'    <path d="M {start} C {c1} {c2} {end}" fill="none" stroke="{color}" stroke-width="{LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>')
+            parts.append(f'    <polygon points="{x:.1f},{y - 8:.1f} {tip:.1f},{y:.1f} {x:.1f},{y + 8:.1f}" fill="{color}" fill-opacity="0.6" data-theme="fixed"/>')
+        parts.append('  </g>')
+        return "\n".join(parts)
+
+    def _render_link_labels(self, model: NetworkModel, layout: NetworkLayoutEngine, instance_map: dict) -> str:
+        """On top, each at the first place along its band that is free of blocks and other labels."""
+        taken = []
+        for inst in model.instances:
+            left, right = layout._instance_x_extent(inst)
+            taken.append((left, inst.render_y - layout.INSTANCE_LABEL_HEIGHT, right, inst.render_y + inst.block_height))
+        parts = ['  <g id="link_labels">']
+        for link in model.links:
+            if not link.get("label"):
+                continue
+            points, _ = link_curve(instance_map[link["source"]], instance_map[link["target"]])
+            half = self._measure_text(link["label"]) / 2 + 3
+            boxes = [(x - half, y - 9, x + half, y + 9)
+                     for x, y in (curve_point(points, t) for t in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8))]
+            box = next((b for b in boxes if not any(b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1]
+                                                    for o in taken)), boxes[0])
+            taken.append(box)
+            x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2 + self.FONT_SIZE * 0.35
+            parts.append(f'    <text x="{x:.1f}" y="{y:.1f}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}" fill="#333333" stroke="white" stroke-width="4" paint-order="stroke" text-anchor="middle">{_xml_escape(link["label"])}</text>')
+        parts.append('  </g>')
+        return "\n".join(parts)
 
     # ----- Instance Block Rendering -----
 

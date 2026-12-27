@@ -80,5 +80,15 @@ class JsEmbedFont(EmbedFontChecks, unittest.TestCase):
     program, suffix = ["node"], ".js"
 
 
+@unittest.skipUnless(JS_AVAILABLE, "needs node and jsdom")
+class FontsAsParameter(unittest.TestCase):
+    def test_the_browser_gives_the_fonts_itself(self):
+        script = ("const {embedFonts} = require('./iec61499_network_to_svg.js');"
+                  """const svg = '<style>src: local("TGL 0-17_std");</style><text font-family="TGL 0-17_std"/>';"""
+                  "process.stdout.write(embedFonts(svg, {'TGL 0-17_std': 'QUJD', 'TGL 0-16_std': 'REVG'}));")
+        done = subprocess.run(["node", "-e", script], capture_output=True, text=True, cwd=ROOT, check=True)
+        self.assertEqual(EMBEDDED.findall(done.stdout), [(REGULAR, "QUJD")])
+
+
 if __name__ == "__main__":
     unittest.main()

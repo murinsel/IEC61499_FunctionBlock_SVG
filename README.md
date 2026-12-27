@@ -186,6 +186,12 @@ node iec61499_system_to_svg.js Demo.sys -o out/ --type-lib /path/to/type/library
 
 `--view` takes `app`, `resource`, `sysconf` or `all` (default). `--name` selects one application (`App`) or resource (`Device.Resource`). Without `-o` the files are written next to the input: `<System>.app.<App>.svg`, `<System>.res.<Device>.<Resource>.svg` and `<System>.sysconf.svg`. The type library should also contain the `.res` and `.dev` types. `--stdout`, `--no-shadow`, `--grid`, `--settings`, `--font`, `--font-italic`, `--font-size` and `--version` work as in the network converter.
 
+**Links:** data can also flow between two blocks without a connection, for example by an address between two resources. `--links FILE` draws them in the application views as wide, pale bands behind the blocks. They are not dashed, because the 4diac IDE marks connections that cannot be fulfilled that way. The file is a JSON list; `label` and `color` are optional:
+
+    [{"source": "App.Sender", "target": "App.Receiver", "label": "Results", "color": "#2E9E6B"}]
+
+In code: `links` of `convertSystemToSvgs()` and `convert_system_to_svgs()`.
+
 In a browser, open `test_iec61499_system_to_svg.html`.
 
 ### ECC Converter

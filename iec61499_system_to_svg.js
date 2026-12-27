@@ -238,7 +238,7 @@ class NetworkViewBuilder {
         return true;
     }
 
-    buildApp(app) {
+    buildApp(app, links = []) {
         const model = this._load(app.network);
         model.name = app.name;
         model.rootType = "Application";
@@ -249,7 +249,20 @@ class NetworkViewBuilder {
         }
         const names = new Set(model.instances.map(i => i.name));
         model.connections = model.connections.filter(c => this._known(c, names, model.comment));
+        model.links = this._linksOf(app, links, names);
         return model;
+    }
+
+    // Links name their blocks "App.Block"; those of other applications are left out.
+    _linksOf(app, links, names) {
+        const front = `${app.name}.`;
+        const inApp = links.filter(l => l.source.startsWith(front) && l.target.startsWith(front))
+            .map(l => ({ ...l, source: l.source.slice(front.length), target: l.target.slice(front.length) }));
+        return inApp.filter(l => {
+            const isKnown = names.has(l.source) && names.has(l.target);
+            if (!isKnown) warn(`${app.name}: skipping link ${l.source} -> ${l.target}: unknown block`);
+            return isKnown;
+        });
     }
 
     buildResource(device, resource) {
@@ -533,7 +546,7 @@ function convertSystemToSvgs(xmlText, options = {}) {
     const types = new SystemTypeIndex(options.systemTypeXmls || []);
     const builder = new NetworkViewBuilder(system, types);
     const jobs = [
-        ...system.applications.map(a => ({ view: "app", name: a.name, build: () => builder.buildApp(a) })),
+        ...system.applications.map(a => ({ view: "app", name: a.name, build: () => builder.buildApp(a, options.links) })),
         ...system.devices.flatMap(d => d.resources.map(r => (
             { view: "resource", name: `${d.name}.${r.name}`, build: () => builder.buildResource(d, r) }))),
         { view: "sysconf", name: "", build: null }
@@ -573,7 +586,8 @@ function main(argv) {
     }
     const args = { typeLibs: [], view: "all", name: null, output: null, showShadow: true, showGrid: false, theme: "light" };
     const takeValue = { "-o": "output", "--output": "output", "--view": "view", "--name": "name", "--settings": "settings",
-        "--font": "font", "--font-italic": "fontItalic", "--font-size": "fontSize", "--theme": "theme" };
+        "--font": "font", "--font-italic": "fontItalic", "--font-size": "fontSize", "--theme": "theme",
+        "--links": "linksFile" };
     for (let i = 0; i < argv.length; i++) {
         if ((argv[i] in takeValue || argv[i] === "--type-lib") && i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`);
         if (argv[i] in takeValue) args[takeValue[argv[i]]] = argv[++i];
@@ -601,7 +615,8 @@ function main(argv) {
     const inputDir = path.dirname(args.input);
     const library = net.loadTypeLibraryFromDisk([...new Set([...settings.typeLibPaths, ...args.typeLibs])], inputDir);
     const xmlText = fs.readFileSync(args.input, 'utf-8');
-    const views = convertSystemToSvgs(xmlText, { ...args, ...library, settings });
+    const links = args.linksFile ? JSON.parse(fs.readFileSync(args.linksFile, 'utf-8')) : [];
+    const views = convertSystemToSvgs(xmlText, { ...args, ...library, settings, links });
     if (args.embedFont) views.forEach(view => { view.svg = net.embedFonts(view.svg); });
     const { applyTheme } = require('./iec61499_theme.js');
     views.forEach(view => { view.svg = applyTheme(view.svg, args.theme); });

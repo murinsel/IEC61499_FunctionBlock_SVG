@@ -62,6 +62,8 @@ Input XML → Parser → Data Model → Type Resolver (network only) → Layout 
 ### System pipeline
 `SystemParser.parse()` → `SystemModel` → `NetworkViewBuilder` builds one `NetworkModel` per application or resource → `render_network_model()`. `SystemConfigRenderer` draws devices and segments. Mapped blocks in resource views have the internal name `App/FB`; `display_name` holds the label.
 
+`links` (application views only) become `NetworkModel.links`: bands from notch to notch (`link_curve()` / `linkCurve()`), drawn before the connections, their labels after the blocks. Their colors come from the caller and carry `data-theme="fixed"`.
+
 ### ECC pipeline
 `parse_ecc()` → `Ecc` (states, transitions) → `TransitionRouter.route()` returns the seven points of two Bezier curves through the stored transition point (rules of `ECCTransitionRouter` and `ECStateConnectionAnchor` in the 4diac IDE) → `EccRenderer.render()`. Deliberate difference from the IDE: order numbers move along the line to a free place. Coordinates go through `_n()` so that both languages round alike.
 

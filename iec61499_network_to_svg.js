@@ -236,6 +236,7 @@ class NetworkModel {
         this.canvasOriginX = 0;   // pixel x corresponding to canvas x=0
         this.canvasOriginY = 0;   // pixel y corresponding to canvas y=0
         this.extraSvg = "";       // pre-rendered content drawn inside the frame
+        this.links = [];          // {source, target, label, color}: instance names, drawn as bands
     }
 }
 
@@ -1412,6 +1413,13 @@ class NetworkLayoutEngine {
             }
         }
 
+        for (const link of model.links) {
+            for (const [px, py] of linkCurve(instanceMap[link.source], instanceMap[link.target]).points) {
+                xs.push(px);
+                ys.push(py - LINK_WIDTH / 2, py + LINK_WIDTH / 2);
+            }
+        }
+
         if (systemView) {
             for (const inst of model.instances) {
                 xs.push(...this._instanceXExtent(inst));
@@ -1483,6 +1491,32 @@ class NetworkLayoutEngine {
             maxY: Math.max(...allY)
         };
     }
+}
+
+// ===========================================================================
+// Links
+// ===========================================================================
+
+// Data can flow between two blocks without a connection, by an address or a name. A band shows that: wide, pale and
+// behind everything else, so that nobody takes it for a connection. Dashed lines are none either: in the 4diac IDE
+// they are connections that cannot be fulfilled.
+const LINK_WIDTH = 12;
+const LINK_ARROW = 16;
+const LINK_COLOR = "#5B8DEF";
+
+// The four points of the Bezier curve and the tip of the arrow. Both ends are in the notches beside the type name:
+// no pin, no parameter and no connection is there.
+function linkCurve(source, target) {
+    const middle = inst => inst.renderY + (inst.nameSectionTop + inst.nameSectionBottom) / 2;
+    const x1 = source.renderX + source.blockWidth - 9, y1 = middle(source);
+    const tip = target.renderX + 7, x2 = tip - LINK_ARROW, y2 = middle(target);
+    const bend = Math.max(80, (x2 - x1) * 0.45);
+    return { points: [[x1, y1], [x1 + bend, y1], [x2 - bend, y2], [x2, y2]], tip };
+}
+
+function curvePoint(points, t) {
+    const weights = [(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t ** 2 * (1 - t), t ** 3];
+    return [0, 1].map(axis => weights.reduce((sum, w, i) => sum + w * points[i][axis], 0));
 }
 
 // ===========================================================================
@@ -1989,6 +2023,8 @@ class NetworkSVGRenderer {
             }
         }
 
+        if (model.links.length > 0) parts.push(this._renderLinks(model, instanceMap));
+
         // Connections
         const router = new ConnectionRouter();
         parts.push('  <g id="connections">');
@@ -2015,6 +2051,8 @@ class NetworkSVGRenderer {
             parts.push(this._renderInstance(inst));
         }
         parts.push('  </g>');
+
+        if (model.links.some(link => link.label)) parts.push(this._renderLinkLabels(model, layout, instanceMap));
 
         if (model.extraSvg) parts.push(model.extraSvg);
 
@@ -2044,6 +2082,46 @@ class NetworkSVGRenderer {
 <svg xmlns="http://www.w3.org/2000/svg"
      viewBox="${vbX.toFixed(1)} ${vbY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}"
      width="${Math.round(vbW)}" height="${Math.round(vbH)}">${this.FONT_FACE_STYLE}${shadowDefs}`;
+    }
+
+    // The colors come from the caller and are the same in every theme.
+    _renderLinks(model, instanceMap) {
+        const parts = ['  <g id="links">'];
+        for (const link of model.links) {
+            const { points, tip } = linkCurve(instanceMap[link.source], instanceMap[link.target]);
+            const [start, c1, c2, end] = points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`);
+            const [x, y] = points[3];
+            const color = _xmlEscape(link.color || LINK_COLOR);
+            parts.push(`    <path d="M ${start} C ${c1} ${c2} ${end}" fill="none" stroke="${color}" stroke-width="${LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>`);
+            parts.push(`    <polygon points="${x.toFixed(1)},${(y - 8).toFixed(1)} ${tip.toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${(y + 8).toFixed(1)}" fill="${color}" fill-opacity="0.6" data-theme="fixed"/>`);
+        }
+        parts.push('  </g>');
+        return parts.join("\n");
+    }
+
+    // On top, each at the first place along its band that is free of blocks and other labels.
+    _renderLinkLabels(model, layout, instanceMap) {
+        const taken = model.instances.map(inst => {
+            const [left, right] = layout._instanceXExtent(inst);
+            return [left, inst.renderY - layout.INSTANCE_LABEL_HEIGHT, right, inst.renderY + inst.blockHeight];
+        });
+        const parts = ['  <g id="link_labels">'];
+        for (const link of model.links) {
+            if (!link.label) continue;
+            const { points } = linkCurve(instanceMap[link.source], instanceMap[link.target]);
+            const half = this._measureText(link.label) / 2 + 3;
+            const boxes = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8].map(t => {
+                const [x, y] = curvePoint(points, t);
+                return [x - half, y - 9, x + half, y + 9];
+            });
+            const isFree = b => !taken.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+            const box = boxes.find(isFree) || boxes[0];
+            taken.push(box);
+            const x = (box[0] + box[2]) / 2, y = (box[1] + box[3]) / 2 + this.FONT_SIZE * 0.35;
+            parts.push(`    <text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}" fill="#333333" stroke="white" stroke-width="4" paint-order="stroke" text-anchor="middle">${_xmlEscape(link.label)}</text>`);
+        }
+        parts.push('  </g>');
+        return parts.join("\n");
     }
 
     // Instance rendering
@@ -2579,12 +2657,13 @@ function loadTypeLibraryFromDisk(typeLibPaths, inputDir) {
 }
 
 /**
- * Write the bundled TGL fonts the drawing uses into its @font-face rules (Node.js only).
+ * Write the bundled TGL fonts the drawing uses into its @font-face rules.
  * Without this the fonts must be installed, and Safari ignores even those.
+ * @param {string} svg - Output of one of the converters
+ * @param {Object} [fonts] - Base64 text of the font files by face name; needed in the browser, Node.js reads them itself
  */
-function embedFonts(svg) {
-    const fs = require('fs');
-    const path = require('path');
+function embedFonts(svg, fonts = null) {
+    const read = face => require('fs').readFileSync(require('path').join(__dirname, 'tgl', `${face}.ttf`)).toString('base64');
     const end = svg.indexOf("</style>");
     let style = svg.slice(0, Math.max(end, 0));
     const body = svg.slice(Math.max(end, 0));
@@ -2592,7 +2671,7 @@ function embedFonts(svg) {
     for (const face of ["TGL 0-17_std", "TGL 0-16_std"]) {
         const source = `src: local("${face}")`;
         if (style.includes(source) && body.includes(face)) {
-            const data = fs.readFileSync(path.join(__dirname, 'tgl', `${face}.ttf`)).toString('base64');
+            const data = fonts ? fonts[face] : read(face);
             style = style.replace(source, `${source}, url("data:font/ttf;base64,${data}") format("truetype")`);
             embedded = true;
         }
