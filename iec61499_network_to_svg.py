@@ -2122,6 +2122,7 @@ class NetworkSVGRenderer:
 
     # Colors (from 4diac IDE)
     BLOCK_COLOR = "#F7FCFF"  # FBBackgroundColor of the 4diac IDE
+    TYPE_NAME_COLOR = "#3C5A78"  # TypeNameColor of the 4diac IDE
     UNTYPED_SUBAPP_COLOR = "#FCFAF5"  # UntypedSubappBackgroundColor of the 4diac IDE
     BLOCK_STROKE_COLOR = "#A0A0A0"
     EVENT_PORT_COLOR = "#63B31F"
@@ -2861,7 +2862,7 @@ class NetworkSVGRenderer:
             fill="#87CEEB" stroke="#1565C0" stroke-width="1"/>{icon_content}
       <text x="{text_x}" y="{center_y + 4}"
             font-family="{self.FONT_FAMILY_ITALIC}" font-size="{self.FONT_SIZE}"
-            fill="#000000">{_short_text(local_type, self.settings.max_type_label_size, inst.type_name)}</text>'''
+            fill="{self.TYPE_NAME_COLOR}">{_short_text(local_type, self.settings.max_type_label_size, inst.type_name)}</text>'''
 
     @staticmethod
     def _mini_fb_path(x: float, y: float, w: float, h: float) -> str:

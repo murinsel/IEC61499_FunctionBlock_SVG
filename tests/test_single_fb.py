@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 
 from common import JS_AVAILABLE, JsConverter, ROOT, SVG, texts
@@ -40,7 +41,7 @@ PORTS = """<FBType Name="LINES"><InterfaceList>
 
 def port_lines(svg: str) -> tuple:
     """Lengths of the horizontal lines left and right of the block, from top to bottom."""
-    lines = [[float(e.get(k)) for k in ("y1", "y2", "x1", "x2")] for e in ET.fromstring(svg).iter(SVG + "line")]
+    lines = {tuple(float(e.get(k)) for k in ("y1", "y2", "x1", "x2")) for e in ET.fromstring(svg).iter(SVG + "line")}
     level = sorted((y1, x1, x2) for y1, y2, x1, x2 in lines if y1 == y2)
     return [x1 - x2 for _, x1, x2 in level if x2 < x1], [x2 - x1 for _, x1, x2 in level if x2 > x1]
 
@@ -63,6 +64,22 @@ class SingleChecks:
 
     def test_line_for_an_unnamed_return_value(self):
         self.assertEqual([len(side) for side in port_lines(self.single(FUNCTION))], [2, 2])
+
+    def test_line_colors_of_the_ide(self):
+        svg = self.single(PORTS)
+        lines = [(e.get("stroke"), e.get("stroke-width")) for e in ET.fromstring(svg).iter(SVG + "line")]
+        self.assertEqual(Counter(lines), {("#63B31F", "2"): 4, ("#18519E", "2"): 4, ("#845DAF", "3"): 2, ("#DFD5EA", "1"): 2,
+                                          ("#9BAA9B", "1"): 2})
+        boxes = [e for e in ET.fromstring(svg).iter(SVG + "rect")]
+        self.assertEqual([(e.get("fill"), e.get("stroke")) for e in boxes], [("#8CA58C", None)] * 5)
+
+    def test_boxes_are_on_top_of_the_lines(self):
+        tags = [e.tag.replace(SVG, "") for e in ET.fromstring(self.single(PORTS)).iter() if e.tag in (SVG + "line", SVG + "rect")]
+        self.assertEqual(tags, sorted(tags))
+
+    def test_type_name_color_of_the_ide(self):
+        name = next(e for e in ET.fromstring(self.single(PORTS)).iter(SVG + "text") if e.text == "LINES")
+        self.assertEqual(name.get("fill"), "#3C5A78")
 
     def test_block_color_of_the_ide(self):
         self.assertIn('fill="#F7FCFF"', self.single(PORTS))

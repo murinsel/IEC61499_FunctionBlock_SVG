@@ -341,6 +341,10 @@ class SVGRenderer {
         this.STRING_PORT_COLOR = "#BD8663";   // (189,134,99)
         this.DATA_PORT_COLOR = "#3366FF";     // (51,102,255)
         this.ADAPTER_PORT_COLOR = "#845DAF";  // (132,93,175)
+        this.ADAPTER_INNER_COLOR = "#DFD5EA";  // Inner line of adapter lines, as in the network converter
+        this.TYPE_NAME_COLOR = "#3C5A78";  // (60,90,120)
+        this.WITH_LINE_COLOR = "#9BAA9B";  // (155,170,155)
+        this.WITH_BOX_COLOR = "#8CA58C";  // (140,165,140)
 
         // Type name sets for color mapping
         this.STRING_TYPES = new Set(["STRING", "WSTRING", "ANY_STRING", "ANY_CHARS", "CHAR", "WCHAR"]);
@@ -902,7 +906,7 @@ class SVGRenderer {
     <!-- Block Name -->
     <text x="${textX}" y="${centerY + 5}"
           font-family="${this.FONT_FAMILY_ITALIC}" font-size="${this.FONT_SIZE}"
-          fill="#000000" font-style="italic">${_xmlEscape(fb.name)}</text>
+          fill="${this.TYPE_NAME_COLOR}" font-style="italic">${_xmlEscape(fb.name)}</text>
     ${versionText}`;
     }
 
@@ -1066,162 +1070,60 @@ class SVGRenderer {
           fill="#000000" text-anchor="end" dominant-baseline="middle">${_xmlEscape(port.name)}</text>`;
     }
 
+    // Render the port lines and the With associations as the 4diac IDE does.
+    // Every event with associations has a column of boxes joined by a vertical line; the first
+    // event is closest to the block. The boxes stand on top of the lines of their ports.
     _renderAssociationLines(fb) {
-        const parts = [];
-        parts.push("\n    <!-- Event-Data Association Connectors and Lines -->");
+        const cw = this.CONNECTOR_WIDTH, ch = this.CONNECTOR_HEIGHT;
+        const gap = 5;  // between block edge and first box, and from the last box to the end of a line
+        const spacing = cw + 4;  // between the columns of two events
+        const lines = [], columns = [], boxes = [];
 
-        const cw = this.CONNECTOR_WIDTH;
-        const ch = this.CONNECTOR_HEIGHT;
-        const gap = 5;
-        const lineSpacing = cw + 4;
-        const overhang = gap;
-        const w = this.blockWidth;
+        const line = (x1, y1, x2, y2, color, width) => `
+    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+          stroke="${color}" stroke-width="${width}"/>`;
 
-        const inputEventOutermostX = {};
-        const inputDataOutermostX = {};
-        const outputEventOutermostX = {};
-        const outputDataOutermostX = {};
-
-        // INPUT SIDE
-        const baseXInput = -cw - gap;
-        this.leftmostConnectorX = baseXInput;
-
-        let eventIndex = 0;
-        for (const event of fb.eventInputs) {
-            if (this.eventInputY[event.name] !== undefined && event.associatedVars.length > 0) {
-                const eventY = this.eventInputY[event.name];
-                const sqX = baseXInput - eventIndex * lineSpacing;
-                const lineX = sqX + cw / 2;
-
-                this.leftmostConnectorX = Math.min(this.leftmostConnectorX, sqX);
-
-                if (inputEventOutermostX[event.name] === undefined) {
-                    inputEventOutermostX[event.name] = sqX;
+        // Draw one side and return the outer edge of its last box.
+        const side = (edge, direction, events, eventY, data, dataY, adapters, adapterY) => {
+            const reach = new Map();  // y of a port -> length of its line in short mode
+            let far = gap + cw;
+            events.filter(e => e.associatedVars.length > 0 && eventY[e.name] !== undefined).forEach((event, index) => {
+                far = gap + cw + index * spacing;
+                const x = edge + direction * (far - cw / 2);
+                const levels = [eventY[event.name], ...event.associatedVars.map(v => dataY[v]).filter(y => y !== undefined)];
+                if (levels.length > 1) {
+                    columns.push(line(x, Math.min(...levels), x, Math.max(...levels), this.WITH_LINE_COLOR, 1));
+                }
+                for (const y of levels) {
+                    reach.set(y, far + gap);
+                    boxes.push(`
+    <rect x="${x - cw / 2}" y="${y - ch / 2}" width="${cw}" height="${ch}" rx="3"
+          fill="${this.WITH_BOX_COLOR}"/>`);
+                }
+            });
+            const ports = [
+                ...events.map(p => [eventY[p.name], this.EVENT_PORT_COLOR]),
+                ...data.map(p => [dataY[p.name], this._getPortColor(p.portType)]),
+                ...adapters.map(p => [adapterY[p.name], this.ADAPTER_PORT_COLOR])
+            ];
+            for (const [y, color] of ports) {
+                const length = this.portLines === "full" ? far + gap : reach.get(y);
+                if (length === undefined) continue;
+                const end = edge + direction * length;
+                if (color === this.ADAPTER_PORT_COLOR) {  // double line
+                    lines.push(line(edge, y, end, y, color, 3), line(edge, y, end, y, this.ADAPTER_INNER_COLOR, 1));
                 } else {
-                    inputEventOutermostX[event.name] = Math.min(inputEventOutermostX[event.name], sqX);
-                }
-
-                parts.push(`
-    <rect x="${sqX}" y="${eventY - ch/2}" width="${cw}" height="${ch}"
-          fill="#FFFFFF" stroke="#000000" stroke-width="1"/>`);
-
-                for (const varName of event.associatedVars) {
-                    if (this.dataInputY[varName] !== undefined) {
-                        const dataY = this.dataInputY[varName];
-
-                        if (inputDataOutermostX[varName] === undefined) {
-                            inputDataOutermostX[varName] = sqX;
-                        } else {
-                            inputDataOutermostX[varName] = Math.min(inputDataOutermostX[varName], sqX);
-                        }
-
-                        parts.push(`
-    <rect x="${sqX}" y="${dataY - ch/2}" width="${cw}" height="${ch}"
-          fill="#FFFFFF" stroke="#000000" stroke-width="1"/>`);
-
-                        parts.push(`
-    <line x1="${lineX}" y1="${eventY}" x2="${lineX}" y2="${dataY}"
-          stroke="#000000" stroke-width="1"/>`);
-                    }
-                }
-
-                eventIndex++;
-            }
-        }
-
-        // OUTPUT SIDE
-        const baseXOutput = w + gap;
-        this.rightmostConnectorX = baseXOutput + cw;
-
-        eventIndex = 0;
-        for (const event of fb.eventOutputs) {
-            if (this.eventOutputY[event.name] !== undefined && event.associatedVars.length > 0) {
-                const eventY = this.eventOutputY[event.name];
-                const sqX = baseXOutput + eventIndex * lineSpacing;
-                const lineX = sqX + cw / 2;
-
-                this.rightmostConnectorX = Math.max(this.rightmostConnectorX, sqX + cw);
-
-                const rightEdge = sqX + cw;
-                if (outputEventOutermostX[event.name] === undefined) {
-                    outputEventOutermostX[event.name] = rightEdge;
-                } else {
-                    outputEventOutermostX[event.name] = Math.max(outputEventOutermostX[event.name], rightEdge);
-                }
-
-                parts.push(`
-    <rect x="${sqX}" y="${eventY - ch/2}" width="${cw}" height="${ch}"
-          fill="#FFFFFF" stroke="#000000" stroke-width="1"/>`);
-
-                for (const varName of event.associatedVars) {
-                    if (this.dataOutputY[varName] !== undefined) {
-                        const dataY = this.dataOutputY[varName];
-
-                        if (outputDataOutermostX[varName] === undefined) {
-                            outputDataOutermostX[varName] = rightEdge;
-                        } else {
-                            outputDataOutermostX[varName] = Math.max(outputDataOutermostX[varName], rightEdge);
-                        }
-
-                        parts.push(`
-    <rect x="${sqX}" y="${dataY - ch/2}" width="${cw}" height="${ch}"
-          fill="#FFFFFF" stroke="#000000" stroke-width="1"/>`);
-
-                        parts.push(`
-    <line x1="${lineX}" y1="${eventY}" x2="${lineX}" y2="${dataY}"
-          stroke="#000000" stroke-width="1"/>`);
-                    }
-                }
-
-                eventIndex++;
-            }
-        }
-
-        // Horizontal lines
-        parts.push("\n    <!-- Horizontal Connection Lines -->");
-
-        if (this.portLines === "full") {
-            const left = this.leftmostConnectorX - overhang, right = this.rightmostConnectorX + overhang;
-            for (const [start, end, sections] of [[0, left, [this.eventInputY, this.dataInputY, this.socketY]],
-                                                  [w, right, [this.eventOutputY, this.dataOutputY, this.plugY]]]) {
-                for (const y of sections.flatMap(section => Object.values(section))) {
-                    parts.push(`
-    <line x1="${start}" y1="${y}" x2="${end}" y2="${y}"
-          stroke="#000000" stroke-width="1"/>`);
+                    lines.push(line(edge, y, end, y, color, 2));
                 }
             }
-            return parts.join("");
-        }
+            return edge + direction * far;
+        };
 
-        for (const [eventName, outermostX] of Object.entries(inputEventOutermostX)) {
-            const eventY = this.eventInputY[eventName];
-            parts.push(`
-    <line x1="0" y1="${eventY}" x2="${outermostX - overhang}" y2="${eventY}"
-          stroke="#000000" stroke-width="1"/>`);
-        }
-
-        for (const [varName, outermostX] of Object.entries(inputDataOutermostX)) {
-            const dataY = this.dataInputY[varName];
-            parts.push(`
-    <line x1="0" y1="${dataY}" x2="${outermostX - overhang}" y2="${dataY}"
-          stroke="#000000" stroke-width="1"/>`);
-        }
-
-        for (const [eventName, outermostX] of Object.entries(outputEventOutermostX)) {
-            const eventY = this.eventOutputY[eventName];
-            parts.push(`
-    <line x1="${w}" y1="${eventY}" x2="${outermostX + overhang}" y2="${eventY}"
-          stroke="#000000" stroke-width="1"/>`);
-        }
-
-        for (const [varName, outermostX] of Object.entries(outputDataOutermostX)) {
-            const dataY = this.dataOutputY[varName];
-            parts.push(`
-    <line x1="${w}" y1="${dataY}" x2="${outermostX + overhang}" y2="${dataY}"
-          stroke="#000000" stroke-width="1"/>`);
-        }
-
-        return parts.join("");
+        this.leftmostConnectorX = side(0, -1, fb.eventInputs, this.eventInputY, fb.dataInputs, this.dataInputY,
+            fb.sockets, this.socketY);
+        this.rightmostConnectorX = side(this.blockWidth, 1, fb.eventOutputs, this.eventOutputY,
+            fb.dataOutputs, this.dataOutputY, fb.plugs, this.plugY);
+        return ["\n    <!-- Port Lines and With Associations -->", ...lines, ...columns, ...boxes].join("");
     }
 
     _renderExternalLabels(fb) {

@@ -16,6 +16,10 @@ class BlockChecks:
         for name, color in (("F", "#F7FCFF"), ("Typed", "#F7FCFF"), ("Untyped", "#FCFAF5")):
             self.assertEqual(element(svg, f"fb_{name}").find(".//" + SVG + "path").get("fill"), color, name)
 
+    def test_type_name_color_of_the_ide(self):
+        group = element(self.network(read("lib/Composite.fbt")), "fb_Tick")
+        self.assertEqual(next(t for t in group.iter(SVG + "text") if t.text == "Ticker").get("fill"), "#3C5A78")
+
     def test_type_icon_letter_is_centered_without_text_anchor(self):
         group = element(self.network(read("lib/Composite.fbt")), "fb_Tick")
         letter = next(t for t in group.iter(SVG + "text") if t.text == "B")

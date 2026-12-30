@@ -334,7 +334,7 @@ used for type names and the `Event` label; regular for everything else.
 | `--font-size PX` | Font size. Default 14 (single FB) / 12 (network) |
 | `--embed-font` | Write the bundled TGL fonts into the SVG, see below |
 | `--theme light\|dark\|auto` | Colors, see "Dark theme" below. Default `light` |
-| `--port-lines full\|short` | Lines outside the block (single FB). `full` draws one for every port, all of a side equally long, like the 4diac IDE. `short` draws them only for ports with a WITH box, up to their last box. Default `full` |
+| `--port-lines full\|short` | Lines outside the block (single FB). They have the color of the port. `full` draws one for every port, all of a side equally long, like the 4diac IDE. `short` draws them only for ports with a WITH box, up to their last box. Default `full` |
 | `--adapter-view plug\|socket` | Adapter types only (single FB). `plug` draws the declaration, `socket` the mirrored interface (IEC 61499-1, 5.5.3). Default `plug` |
 
 A `SPEC` is either a **CSS font-family stack**, passed through to the SVG

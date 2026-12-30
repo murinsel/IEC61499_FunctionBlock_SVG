@@ -92,7 +92,7 @@ the same name) and stays empty if it is not found. Always split endpoints with `
 
 ## Key Constants
 
-Block background as in the 4diac IDE: `#F7FCFF` (dark `#262E38`), subapps without a type `#FCFAF5` (dark `#2B251E`).
+Block background as in the 4diac IDE: `#F7FCFF` (dark `#262E38`), subapps without a type `#FCFAF5` (dark `#2B251E`). Type names `#3C5A78`, WITH lines `#9BAA9B`, WITH boxes `#8CA58C`.
 
 Port colors match 4diac IDE: Event `#63B31F`, BOOL `#A3B08F`, Integer `#18519E`, Real `#DBB418`, String `#BD8663`, Bit `#82A3A9`, Adapter `#845DAF`, Other `#3366FF`.
 
