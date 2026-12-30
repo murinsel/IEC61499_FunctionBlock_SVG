@@ -8,6 +8,7 @@ file as separate SVGs in 4diac IDE style.
 
 import argparse
 import colorsys
+import json
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -20,7 +21,7 @@ from iec61499_network_to_svg import (
     __version__,
     BlockSizeSettings, Connection, FBInstance, NetworkLayoutEngine, NetworkModel,
     NetworkParser, NetworkSVGRenderer, Port, TypeResolver,
-    _comment_lines, _truncate_label, _xml_escape, embed_fonts, load_block_size_settings,
+    _comment_lines, _short_text, _truncate_label, _xml_escape, embed_fonts, load_block_size_settings,
     render_network_model,
 )
 
@@ -238,7 +239,7 @@ class NetworkViewBuilder:
         name, _, port = endpoint.partition(".")
         return name, port
 
-    def build_app(self, app: Application) -> NetworkModel:
+    def build_app(self, app: Application, links: List[dict] = ()) -> NetworkModel:
         model = self._load(app.network)
         model.name, model.root_type = app.name, "Application"
         model.comment = self._title(f"{self.system.name}.{app.name}", app.comment)
@@ -248,7 +249,22 @@ class NetworkViewBuilder:
                 inst.mapping_color = target.color
         names = {inst.name for inst in model.instances}
         model.connections = [c for c in model.connections if self._known(c, names, model.comment)]
+        model.links = self._links_of(app, links, names)
         return model
+
+    @staticmethod
+    def _links_of(app: Application, links: List[dict], names: set) -> List[dict]:
+        """Links name their blocks "App.Block"; those of other applications are left out."""
+        front, result = f"{app.name}.", []
+        for link in links:
+            if not (link["source"].startswith(front) and link["target"].startswith(front)):
+                continue
+            source, target = link["source"][len(front):], link["target"][len(front):]
+            if source in names and target in names:
+                result.append({**link, "source": source, "target": target})
+            else:
+                _warn(f"{app.name}: skipping link {source} -> {target}: unknown block")
+        return result
 
     def _known(self, conn: Connection, names: set, where: str) -> bool:
         for endpoint in (conn.source, conn.destination):
@@ -371,14 +387,14 @@ class SystemConfigRenderer:
         self.shadow = ' filter="url(#dropShadow)"' if show_shadow else ""
 
     def _text(self, x: float, y: float, text: str, anchor: str = "start",
-              italic: bool = False, bold: bool = False, fixed: bool = False) -> str:
+              italic: bool = False, bold: bool = False, fixed: bool = False, max_len: int = 0) -> str:
         """Fixed text keeps its color in the dark theme because it stands on a color from the file."""
         family = self.renderer.FONT_FAMILY_ITALIC if italic else self.renderer.FONT_FAMILY
         weight = ' font-weight="bold"' if bold else ""
         keep = ' data-theme="fixed"' if fixed else ""
         return (f'<text x="{x:.1f}" y="{y + self.renderer.FONT_SIZE * 0.35:.1f}" font-family="{family}"'
                 f' font-size="{self.renderer.FONT_SIZE}"{weight} fill="#000000" text-anchor="{anchor}"{keep}>'
-                f'{_xml_escape(text)}</text>')
+                f'{_short_text(text, max_len)}</text>')
 
     def _width(self, text: str, italic: bool = False) -> float:
         return self.layout._measure_text(text, italic=italic)
@@ -441,9 +457,9 @@ class SystemConfigRenderer:
             parts.append(f'<polygon points="{x:.1f},{mid - 5:.1f} {x + 5:.1f},{mid:.1f} {x:.1f},{mid + 5:.1f}"'
                          f' fill="{color}" data-theme="fixed"/>')
             parts.append(self._text(x + 6, mid, port.name, fixed=True))
-            value = self._param_text(device, port)
+            value = device.parameters.get(port.name)
             if value:
-                parts.append(self._text(x - 3, mid, value, "end"))
+                parts.append(self._text(x - 3, mid, value, "end", max_len=self.settings.max_value_label_size))
             cur += lh
         parts.append(f'<line x1="{x:.1f}" y1="{cur + 0.5:.1f}" x2="{x + w:.1f}" y2="{cur + 0.5:.1f}" {line}')
         cur += 1
@@ -509,15 +525,19 @@ class SystemView:
 
 def convert_system_to_svgs(xml_text, type_lib_paths: List[str] = None, view: str = "all", name: str = None,
                            settings: BlockSizeSettings = None, show_shadow: bool = True,
-                           show_grid: bool = False) -> List[SystemView]:
-    """Convert the text of a .sys file to one SVG per selected view."""
+                           show_grid: bool = False, links: List[dict] = ()) -> List[SystemView]:
+    """Convert the text of a .sys file to one SVG per selected view.
+
+    links: data that flow without a connection, drawn as bands in the application views. Each is a dict with
+    source and target ("App.Block") and optionally label and color ("#RRGGBB").
+    """
     settings = settings or load_block_size_settings()
     paths = list(type_lib_paths or [])
     system = SystemParser().parse(xml_text)
     types = SystemTypeIndex(f.read_bytes() for p in paths for ext in ("*.res", "*.dev")
                             for f in sorted(Path(p).rglob(ext)))
     builder = NetworkViewBuilder(system, types)
-    jobs = [("app", a.name, lambda a=a: builder.build_app(a)) for a in system.applications]
+    jobs = [("app", a.name, lambda a=a: builder.build_app(a, links)) for a in system.applications]
     jobs += [("resource", f"{d.name}.{r.name}", lambda d=d, r=r: builder.build_resource(d, r))
              for d in system.devices for r in d.resources]
     jobs.append(("sysconf", "", None))
@@ -548,10 +568,20 @@ def output_name(system_name: str, view: SystemView) -> str:
 # CLI
 # ===========================================================================
 
+def read_links(path: str) -> List[dict]:
+    links = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(links, list) or not all(
+            isinstance(link, dict) and all(isinstance(link.get(end), str) for end in ("source", "target")) for link in links):
+        raise ValueError(f"{path}: expected a list of links with source and target")
+    return links
+
+
 def convert_file(path: Path, args, settings: BlockSizeSettings, type_libs: List[str]):
     libs = type_libs + [str(path.parent)] if str(path.parent) not in type_libs else type_libs
     text = path.read_bytes()
-    views = convert_system_to_svgs(text, libs, args.view, args.name, settings, not args.no_shadow, args.grid)
+    links = read_links(args.links) if args.links else []
+    views = convert_system_to_svgs(text, libs, args.view, args.name, settings, not args.no_shadow, args.grid,
+                                   links)
     if args.embed_font:
         views = [SystemView(v.view, v.name, embed_fonts(v.svg)) for v in views]
     views = [SystemView(v.view, v.name, apply_theme(v.svg, args.theme)) for v in views]
@@ -580,6 +610,7 @@ def main() -> int:
     parser.add_argument("--view", choices=VIEWS + ("all",), default="all")
     parser.add_argument("--name", help="Only this view: App or Device.Resource")
     parser.add_argument("--type-lib", action="append", default=[], help="Type library root (repeatable)")
+    parser.add_argument("--links", metavar="FILE", help="JSON list of links to draw as bands, see README")
     parser.add_argument("--stdout", action="store_true", help="Print the single selected SVG")
     parser.add_argument("--batch", action="store_true", help="Convert all .sys files below a directory")
     parser.add_argument("--no-shadow", action="store_true", help="Disable drop shadow")

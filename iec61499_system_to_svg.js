@@ -13,7 +13,7 @@
 const isNode = typeof module !== 'undefined' && module.exports;
 const net = isNode ? require('./iec61499_network_to_svg.js') : {
     BlockSizeSettings, FBInstance, NetworkLayoutEngine, NetworkModel, NetworkParser, NetworkSVGRenderer,
-    Port, TypeResolver, _commentLines, _truncateLabel, _xmlEscape, loadBlockSizeSettings, renderNetworkModel
+    Port, TypeResolver, _commentLines, _shortText, _truncateLabel, _xmlEscape, loadBlockSizeSettings, renderNetworkModel
 };
 
 const DEFAULT_COLOR = "#A0A0A0";
@@ -238,7 +238,7 @@ class NetworkViewBuilder {
         return true;
     }
 
-    buildApp(app) {
+    buildApp(app, links = []) {
         const model = this._load(app.network);
         model.name = app.name;
         model.rootType = "Application";
@@ -249,7 +249,20 @@ class NetworkViewBuilder {
         }
         const names = new Set(model.instances.map(i => i.name));
         model.connections = model.connections.filter(c => this._known(c, names, model.comment));
+        model.links = this._linksOf(app, links, names);
         return model;
+    }
+
+    // Links name their blocks "App.Block"; those of other applications are left out.
+    _linksOf(app, links, names) {
+        const front = `${app.name}.`;
+        const inApp = links.filter(l => l.source.startsWith(front) && l.target.startsWith(front))
+            .map(l => ({ ...l, source: l.source.slice(front.length), target: l.target.slice(front.length) }));
+        return inApp.filter(l => {
+            const isKnown = names.has(l.source) && names.has(l.target);
+            if (!isKnown) warn(`${app.name}: skipping link ${l.source} -> ${l.target}: unknown block`);
+            return isKnown;
+        });
     }
 
     buildResource(device, resource) {
@@ -377,11 +390,11 @@ class SystemConfigRenderer {
     }
 
     // Fixed text keeps its color in the dark theme because it stands on a color from the file.
-    _text(x, y, text, { anchor = "start", italic = false, bold = false, fixed = false } = {}) {
+    _text(x, y, text, { anchor = "start", italic = false, bold = false, fixed = false, maxLen = 0 } = {}) {
         const r = this.renderer;
         return `<text x="${x.toFixed(1)}" y="${(y + r.FONT_SIZE * 0.35).toFixed(1)}"`
             + ` font-family="${italic ? r.FONT_FAMILY_ITALIC : r.FONT_FAMILY}" font-size="${r.FONT_SIZE}"`
-            + `${bold ? ' font-weight="bold"' : ""} fill="#000000" text-anchor="${anchor}"${fixed ? ' data-theme="fixed"' : ""}>${net._xmlEscape(text)}</text>`;
+            + `${bold ? ' font-weight="bold"' : ""} fill="#000000" text-anchor="${anchor}"${fixed ? ' data-theme="fixed"' : ""}>${net._shortText(text, maxLen)}</text>`;
     }
 
     _width(text, italic = false) {
@@ -449,8 +462,8 @@ class SystemConfigRenderer {
             parts.push(`<polygon points="${x.toFixed(1)},${(mid - 5).toFixed(1)} ${(x + 5).toFixed(1)},${mid.toFixed(1)} ${x.toFixed(1)},${(mid + 5).toFixed(1)}"`
                 + ` fill="${this.renderer._getPortColor(port.portType)}" data-theme="fixed"/>`);
             parts.push(this._text(x + 6, mid, port.name, { fixed: true }));
-            const value = this._paramText(device, port);
-            if (value) parts.push(this._text(x - 3, mid, value, { anchor: "end" }));
+            const value = device.parameters[port.name];
+            if (value) parts.push(this._text(x - 3, mid, value, { anchor: "end", maxLen: this.settings.maxValueLabelSize }));
             cur += lh;
         }
         parts.push(line(cur));
@@ -533,7 +546,7 @@ function convertSystemToSvgs(xmlText, options = {}) {
     const types = new SystemTypeIndex(options.systemTypeXmls || []);
     const builder = new NetworkViewBuilder(system, types);
     const jobs = [
-        ...system.applications.map(a => ({ view: "app", name: a.name, build: () => builder.buildApp(a) })),
+        ...system.applications.map(a => ({ view: "app", name: a.name, build: () => builder.buildApp(a, options.links) })),
         ...system.devices.flatMap(d => d.resources.map(r => (
             { view: "resource", name: `${d.name}.${r.name}`, build: () => builder.buildResource(d, r) }))),
         { view: "sysconf", name: "", build: null }
@@ -562,6 +575,15 @@ function outputName(systemName, view) {
 // Exports and Node.js CLI
 // ===========================================================================
 
+function readLinks(path) {
+    const links = JSON.parse(require('fs').readFileSync(path, 'utf-8'));
+    const isLink = l => typeof l?.source === "string" && typeof l?.target === "string";
+    if (!Array.isArray(links) || !links.every(isLink)) {
+        throw new Error(`${path}: expected a list of links with source and target`);
+    }
+    return links;
+}
+
 function main(argv) {
     const fs = require('fs');
     const path = require('path');
@@ -573,7 +595,8 @@ function main(argv) {
     }
     const args = { typeLibs: [], view: "all", name: null, output: null, showShadow: true, showGrid: false, theme: "light" };
     const takeValue = { "-o": "output", "--output": "output", "--view": "view", "--name": "name", "--settings": "settings",
-        "--font": "font", "--font-italic": "fontItalic", "--font-size": "fontSize", "--theme": "theme" };
+        "--font": "font", "--font-italic": "fontItalic", "--font-size": "fontSize", "--theme": "theme",
+        "--links": "linksFile" };
     for (let i = 0; i < argv.length; i++) {
         if ((argv[i] in takeValue || argv[i] === "--type-lib") && i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`);
         if (argv[i] in takeValue) args[takeValue[argv[i]]] = argv[++i];
@@ -601,7 +624,8 @@ function main(argv) {
     const inputDir = path.dirname(args.input);
     const library = net.loadTypeLibraryFromDisk([...new Set([...settings.typeLibPaths, ...args.typeLibs])], inputDir);
     const xmlText = fs.readFileSync(args.input, 'utf-8');
-    const views = convertSystemToSvgs(xmlText, { ...args, ...library, settings });
+    const links = args.linksFile ? readLinks(args.linksFile) : [];
+    const views = convertSystemToSvgs(xmlText, { ...args, ...library, settings, links });
     if (args.embedFont) views.forEach(view => { view.svg = net.embedFonts(view.svg); });
     const { applyTheme } = require('./iec61499_theme.js');
     views.forEach(view => { view.svg = applyTheme(view.svg, args.theme); });

@@ -11,7 +11,7 @@
  *   const svg = convertNetworkToSvg(xmlString, options);
  */
 
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 
 // ===========================================================================
 // Block Size Settings (4diac IDE defaults)
@@ -109,6 +109,19 @@ function _truncateLabel(text, maxLen) {
     return text.substring(0, maxLen) + "\u2026";
 }
 
+// Content of a <text>. A shortened one has the full text as its title: viewers show it under the pointer.
+function _shortText(text, maxLen, full = text) {
+    const short = _truncateLabel(text, maxLen);
+    return _xmlEscape(short) + (short === text ? "" : `<title>${_xmlEscape(full)}</title>`);
+}
+
+// The ends of a line for scripts, and as text under the pointer.
+function _endsOf(source, target, label = "") {
+    const [from, to] = [source, target].map(_xmlEscape);
+    return { attributes: `data-source="${from}" data-target="${to}"`,
+             title: `<title>${label ? _xmlEscape(label) + ": " : ""}${from} → ${to}</title>` };
+}
+
 // Key of a type file in typeLibXmls. Data types keep ".dtp", because a structure may have the same name as a block.
 function typeFileKey(fileName) {
     return fileName.replace(/\.dtp$/i, ".dtp").replace(/\.(fbt|sub|adp)$/i, "");
@@ -144,11 +157,50 @@ function _xmlEscape(text) {
 // ===========================================================================
 
 class Port {
-    constructor(name, portType = "", comment = "") {
+    constructor(name, portType = "", comment = "", initialValue = "") {
         this.name = name;
         this.portType = portType;
         this.comment = comment;
+        this.initialValue = initialValue;  // set by the type
     }
+}
+
+// Values of the data types, written like the 4diac IDE does.
+const TYPE_DEFAULTS = {
+    BOOL: "FALSE", BYTE: "16#00", WORD: "16#0000", DWORD: "16#00000000", LWORD: "16#0000000000000000",
+    SINT: "0", INT: "0", DINT: "0", LINT: "0", USINT: "0", UINT: "0", UDINT: "0", ULINT: "0",
+    REAL: "0.0", LREAL: "0.0", STRING: "''", WSTRING: '""', TIME: "T#0s", LTIME: "LT#0s",
+    DATE: "D#1970-01-01", LDATE: "LD#1970-01-01", TIME_OF_DAY: "TOD#00:00:00", LTIME_OF_DAY: "LTOD#00:00:00",
+    DATE_AND_TIME: "DT#1970-01-01-00:00:00", LDATE_AND_TIME: "LDT#1970-01-01-00:00:00"
+};
+const DEFAULT_VALUE_COLOR = "#808080";
+
+// What stands left of the inputs: the values set at the instance, and the defaults of the inputs that have neither a
+// value nor a connection.
+function _inputValues(inst) {
+    const names = new Set([...inst.eventInputs, ...inst.dataInputs].map(p => p.name));
+    const values = Object.entries(inst.parameters)
+        .filter(([name, value]) => !name.startsWith("__") && names.has(name) && value)
+        .map(([name, value]) => ({ name, value, isDefault: false }));
+    for (const port of inst.dataInputs) {
+        const value = port.initialValue || TYPE_DEFAULTS[port.portType];
+        if (value && !inst.parameters[port.name] && !inst.connectedInputs.has(port.name)) {
+            values.push({ name: port.name, value, isDefault: true });
+        }
+    }
+    return values;
+}
+
+// The same for the inputs of a type that is shown as the inside of one instance: { parameters, connected }, the values
+// set at it and the names of its inputs with a connection.
+function _interfaceValues(model, { parameters = {}, connected = [] }) {
+    const outside = new FBInstance("");
+    const inputs = category => model.interfacePorts.filter(p => p.direction === "input" && p.category === category);
+    outside.eventInputs = inputs("event");
+    outside.dataInputs = inputs("data");
+    outside.parameters = parameters;
+    outside.connectedInputs = new Set(connected);
+    return _inputValues(outside);
 }
 
 class FBInstance {
@@ -187,6 +239,7 @@ class FBInstance {
         this.isTypeFb = false;        // FB owned by the resource type; draws the lock
         this.interfaceFixed = false;  // ports already set, skip type resolution
         this.portLinks = {};          // port -> remote endpoints
+        this.connectedInputs = new Set();  // names of the data inputs with a connection, here or to another resource
     }
 
     get label() {
@@ -206,13 +259,37 @@ class Connection {
 }
 
 class InterfacePort {
-    constructor(name, portType = "", direction = "input", category = "data") {
+    constructor(name, portType = "", direction = "input", category = "data", initialValue = "") {
         this.name = name;
         this.portType = portType;
         this.direction = direction;
         this.category = category;
+        this.initialValue = initialValue;  // set by the type
         this.renderX = 0;
         this.renderY = 0;
+    }
+}
+
+// A <Group>: the frame the 4diac IDE draws around blocks that belong together.
+class Group {
+    constructor(name, comment = "", x = 0, y = 0, width = 0, height = 0) {
+        this.name = name;
+        this.comment = comment;
+        this.x = x;
+        this.y = y;
+        this.width = width;
+        this.height = height;
+        // Layout fields, in pixels
+        this.renderX = 0;
+        this.renderY = 0;
+        this.renderWidth = 0;
+        this.renderHeight = 0;
+        this.nameWidth = 0;
+    }
+
+    // Head in canvas units: the name, half a line, the comment, half a line.
+    get headHeight() {
+        return (2 + Math.max(_commentLines(this.comment).length, 1)) * 100;
     }
 }
 
@@ -222,6 +299,7 @@ class NetworkModel {
         this.comment = "";
         this.rootType = "";
         this.instances = [];
+        this.groups = [];
         this.connections = [];
         this.interfacePorts = [];
         // Sidebar geometry (set by layout engine)
@@ -236,6 +314,7 @@ class NetworkModel {
         this.canvasOriginX = 0;   // pixel x corresponding to canvas x=0
         this.canvasOriginY = 0;   // pixel y corresponding to canvas y=0
         this.extraSvg = "";       // pre-rendered content drawn inside the frame
+        this.links = [];          // {source, target, label, color}: instance names, drawn as bands
     }
 }
 
@@ -322,7 +401,7 @@ class NetworkParser {
                 model.interfacePorts.push(new InterfacePort(
                     v.getAttribute("Name") || "",
                     v.getAttribute("Type") || "",
-                    "input", "data"
+                    "input", "data", v.getAttribute("InitialValue") || ""
                 ));
             }
         }
@@ -386,7 +465,7 @@ class NetworkParser {
                 model.interfacePorts.push(new InterfacePort(
                     v.getAttribute("Name") || "",
                     v.getAttribute("Type") || "",
-                    "input", "data"
+                    "input", "data", v.getAttribute("InitialValue") || ""
                 ));
             }
         }
@@ -435,6 +514,22 @@ class NetworkParser {
     }
 
     _parseNetworkContents(network, model) {
+        const coordinate = (elem, name) => parseFloat(elem.getAttribute(name) || "0");
+        for (const elem of network.querySelectorAll(":scope > Group")) {
+            model.groups.push(new Group(
+                elem.getAttribute("Name") || "", elem.getAttribute("Comment") || "",
+                coordinate(elem, "x"), coordinate(elem, "y"), coordinate(elem, "width"), coordinate(elem, "height")
+            ));
+        }
+        // A block in a group has its position from the corner of the area below the head, one line from the left side.
+        const placeInGroup = (elem, inst) => {
+            const member = [...elem.querySelectorAll(":scope > Attribute")].find(a => a.getAttribute("Name") === "GroupName");
+            const group = member && model.groups.find(g => g.name === member.getAttribute("Value"));
+            if (!group) return;
+            inst.x += group.x + 100;
+            inst.y += group.y + group.headHeight;
+        };
+
         // FB instances
         for (const fb of network.querySelectorAll(":scope > FB")) {
             const inst = new FBInstance(
@@ -451,6 +546,7 @@ class NetworkParser {
                     inst.parameters["__DataType__"] = attr.getAttribute("Value") || "";
                 }
             }
+            placeInGroup(fb, inst);
             model.instances.push(inst);
         }
 
@@ -467,6 +563,7 @@ class NetworkParser {
             for (const param of sub.querySelectorAll(":scope > Parameter")) {
                 inst.parameters[param.getAttribute("Name") || ""] = param.getAttribute("Value") || "";
             }
+            placeInGroup(sub, inst);
             model.instances.push(inst);
         }
 
@@ -531,6 +628,12 @@ class TypeResolver {
             }
             this._addStructFields(inst, model);
             this._setFieldTypes(inst);
+            inst.connectedInputs = new Set(Object.keys(inst.portLinks));
+        }
+        const byName = new Map(model.instances.map(inst => [inst.name, inst]));
+        for (const conn of model.connections) {
+            const [name, port] = _splitEndpoint(conn.destination);
+            if (conn.connType === "data" && port && byName.has(name)) byName.get(name).connectedInputs.add(port);
         }
     }
 
@@ -704,7 +807,8 @@ class TypeResolver {
                 result.dataInputs.push(new Port(
                     v.getAttribute("Name") || "",
                     this._buildTypeString(v),
-                    v.getAttribute("Comment") || ""
+                    v.getAttribute("Comment") || "",
+                    v.getAttribute("InitialValue") || ""
                 ));
             }
         }
@@ -851,19 +955,19 @@ class TypeResolver {
 class NetworkLayoutEngine {
     constructor(settings = null) {
         // Visual lineHeight = 17 (TGL 0-17_std @ 12pt port-to-port spacing)
-        // Coordinate SCALE = 0.15 (Menlo-12 lineHeight=15: 15/100 = 0.15,
-        //   confirmed by retina measurement: all 9 pairwise Y-axis checks give exactly 0.15)
+        // Coordinate SCALE = 0.17: a line is 100 units (IEC 61499-2, Annex B.1) and one row of
+        //   ports, as in 4diac IDE with its default fonts. Ports a row apart are 100 units apart.
         this.PORT_ROW_HEIGHT = 17;
         this.BLOCK_PADDING = 10;
         this.NAME_SECTION_HEIGHT = 14; // notch height matching 4diac IDE
         this.BLOCK_MARGIN_PX = 2;        // SWT GridLayout margins: marginHeight=1 per section, net +2
-        this.INSTANCE_LABEL_HEIGHT = 15;  // Coordinate-system lineHeight (Menlo-12: 15px)
+        this.INSTANCE_LABEL_HEIGHT = 15;
         this.TRIANGLE_WIDTH = 5;
         this.TRIANGLE_HEIGHT = 10;
         this.FONT_SIZE = 12;
         this.MARGIN = 60;  // Margin around the diagram for interface ports
         this.EMPTY_BODY_EXTRA = 10;  // extra height of the lower part when it has no ports
-        this.SCALE = 0.15;  // 4diac canvas units → SVG pixels (lineHeight/100 = 15/100)
+        this.SCALE = 0.17;  // 4diac canvas units → SVG pixels (lineHeight/100)
         this.MAPPING_BAR_HEIGHT = 7;
         this.FRAME_CLEARANCE = 20;  // minimum distance between content and frame
         this.SYSTEM_VIEWS = ["Application", "Resource"];
@@ -980,10 +1084,11 @@ class NetworkLayoutEngine {
     }
 
     _positionInstances(model) {
-        if (model.instances.length === 0) return;
+        const elements = [...model.instances, ...model.groups];
+        if (elements.length === 0) return;
 
-        const minX = Math.min(...model.instances.map(i => i.x));
-        const minY = Math.min(...model.instances.map(i => i.y));
+        const minX = Math.min(...elements.map(e => e.x));
+        const minY = Math.min(...elements.map(e => e.y));
 
         // In 4diac IDE, (x, y) is the top-left of the entire figure including
         // the instance name label above the block body.  Offset render positions
@@ -993,6 +1098,13 @@ class NetworkLayoutEngine {
             inst.renderX += (inst.figureWidth - inst.blockWidth) / 2;
             inst.renderY = (inst.y - minY) * this.SCALE + this.MARGIN;
             inst.renderY += this.INSTANCE_LABEL_HEIGHT;
+        }
+        for (const group of model.groups) {
+            group.renderX = (group.x - minX) * this.SCALE + this.MARGIN;
+            group.renderY = (group.y - minY) * this.SCALE + this.MARGIN;
+            group.renderWidth = group.width * this.SCALE;
+            group.renderHeight = group.height * this.SCALE;
+            group.nameWidth = this._measureText(group.name, false, true) + 10;
         }
 
         // Store the mapping from canvas origin (0, 0) to pixel coordinates.
@@ -1100,103 +1212,35 @@ class NetworkLayoutEngine {
             instMinX = this.MARGIN; instMaxX = this.MARGIN + 200;
             instMinY = this.MARGIN; instMaxY = this.MARGIN + 200;
         }
+        for (const g of model.groups) {
+            instMinX = Math.min(instMinX, g.renderX);
+            instMaxX = Math.max(instMaxX, g.renderX + g.renderWidth);
+            instMinY = Math.min(instMinY, g.renderY);
+            instMaxY = Math.max(instMaxY, g.renderY + g.renderHeight);
+        }
 
-        // Position sidebars so the gap between sidebar and FBs accommodates
-        // the dx1-based routing channels (matching 4diac IDE rendering).
-        const inputPortNames = new Set(inputs.map(p => p.name));
-        const outputPortNames = new Set(outputs.map(p => p.name));
+        // 4diac IDE starts the area of a type at a multiple of 400 px (486 px here, where a
+        // line has 17 px instead of 14) and ends it at one. The left bar stands at the start,
+        // so the lines from it have a fixed place relative to the blocks.
+        const base = 486;
+        const extents = [...model.instances.map(i => this._instanceXExtent(i)),
+            ...model.groups.map(g => [g.renderX, g.renderX + g.renderWidth])];
+        if (extents.length === 0) extents.push([instMinX, instMaxX]);
+        const left = Math.min(...extents.map(([l]) => l)) - model.canvasOriginX - inputSidebarW;
+        const start = left < 0 ? (Math.trunc(left / base) - 1) * base : 0;
+        const inputSidebarLeft = model.canvasOriginX + start;
+        const inputSidebarRight = inputSidebarLeft + inputSidebarW;
 
-        const instanceMapTmp = {};
-        for (const inst of model.instances) instanceMapTmp[inst.name] = inst;
-
-        // --- Input (left) sidebar positioning ---
-        // Only consider connections whose turn point falls between sidebar and dest FB.
-        let maxTurnOffset = 0;
+        // The right bar stands behind all blocks and behind the lines that turn there.
+        let right = Math.max(...extents.map(([, r]) => r));
+        const blocks = Object.fromEntries(model.instances.map(i => [i.name, i]));
         for (const conn of model.connections) {
-            const srcParts = _splitEndpoint(conn.source);
-            if (srcParts.length === 1 && inputPortNames.has(srcParts[0]) && conn.dx1 !== 0) {
-                const dx1Px = conn.dx1 * this.SCALE;
-                const dstParts = _splitEndpoint(conn.destination);
-                if (dstParts.length === 2) {
-                    const dstInst = instanceMapTmp[dstParts[0]];
-                    if (dstInst) {
-                        const distToDest = dstInst.renderX - instMinX;
-                        if (dx1Px <= distToDest * 0.5) {
-                            maxTurnOffset = Math.max(maxTurnOffset, dx1Px);
-                        }
-                    }
-                }
-            }
+            const [block, port] = _splitEndpoint(conn.source);
+            const at = port && blocks[block]?.portPositions[port];
+            if (at && conn.dx1 > 0) right = Math.max(right, at[0] + conn.dx1 * this.SCALE);
         }
-        const sidebarPaddingLeft = 20;
-        const sidebarGapLeft = maxTurnOffset + sidebarPaddingLeft;
-        let inputSidebarRight = instMinX - sidebarGapLeft;
-
-        // Check if any connection turn points from the sidebar would overshoot
-        // past their destination FB.  Shift all instances right if needed.
-        let maxOvershoot = 0;
-        for (const conn of model.connections) {
-            const srcParts = _splitEndpoint(conn.source);
-            if (srcParts.length === 1 && inputPortNames.has(srcParts[0]) && conn.dx1 !== 0) {
-                const dx1Px = conn.dx1 * this.SCALE;
-                const dstParts = _splitEndpoint(conn.destination);
-                if (dstParts.length === 2) {
-                    const dstInst = instanceMapTmp[dstParts[0]];
-                    if (dstInst) {
-                        const turnX = inputSidebarRight + dx1Px;
-                        const overshoot = turnX - dstInst.renderX;
-                        if (overshoot > 0) {
-                            maxOvershoot = Math.max(maxOvershoot, overshoot);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (maxOvershoot > 0) {
-            const shift = maxOvershoot + 91;
-            for (const inst of model.instances) {
-                inst.renderX += shift;
-                for (const pname in inst.portPositions) {
-                    inst.portPositions[pname][0] += shift;
-                }
-            }
-            instMinX += shift;
-            instMaxX += shift;
-            model.canvasOriginX += shift;
-        }
-
-        const inputSidebarLeft = inputSidebarRight - inputSidebarW;
-
-        // --- Output (right) sidebar positioning ---
-        // Find the max turn-point offset (rightward from inst_max_x)
-        // for FB→interface connections whose turn point extends past the
-        // rightmost FB edge.
-        let maxRightTurnOffset = 0;
-        for (const conn of model.connections) {
-            const dstParts = _splitEndpoint(conn.destination);
-            if (dstParts.length === 1 && outputPortNames.has(dstParts[0]) && conn.dx1 !== 0) {
-                const srcParts = _splitEndpoint(conn.source);
-                if (srcParts.length === 2) {
-                    const srcInst = instanceMapTmp[srcParts[0]];
-                    if (srcInst) {
-                        const portName = srcParts[1];
-                        if (srcInst.portPositions && srcInst.portPositions[portName]) {
-                            const srcX = srcInst.portPositions[portName][0];
-                            const dx1Px = conn.dx1 * this.SCALE;
-                            const turnX = srcX + dx1Px;
-                            const offsetFromRight = turnX - instMaxX;
-                            if (offsetFromRight > 0) {
-                                maxRightTurnOffset = Math.max(maxRightTurnOffset, offsetFromRight);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        const sidebarPaddingRight = 20;
-        const sidebarGapRight = maxRightTurnOffset + sidebarPaddingRight;
-        const outputSidebarLeft = instMaxX + sidebarGapRight;
+        const used = right + 20 + outputSidebarW - inputSidebarLeft;
+        const outputSidebarLeft = inputSidebarLeft + Math.max(Math.floor(used / base) + 1, 3) * base - outputSidebarW;
 
         const sidebarRowH = 17; // spacing for sidebar port names (= lineHeight for TGL 0-17 @ 12pt)
         const topPad = 29; // space above first port: int(lineHeight * 1.75) = int(17 * 1.75)
@@ -1243,6 +1287,10 @@ class NetworkLayoutEngine {
             allX.push(...this._instanceXExtent(inst));
             allY.push(inst.renderY - labelAbove, inst.renderY + inst.blockHeight);
         }
+        for (const g of model.groups) {
+            allX.push(g.renderX, g.renderX + g.renderWidth);
+            allY.push(g.renderY, g.renderY + g.renderHeight);
+        }
 
         if (model.inputSidebarRect) {
             const r = model.inputSidebarRect;
@@ -1276,6 +1324,13 @@ class NetworkLayoutEngine {
         const MIN_NETWORK_HEIGHT = 574;
 
         // Compute the inner network area (between sidebar edges)
+        // From the header separator to the first interface port: level with the first port of
+        // a block at y = 255, as in 4diac IDE.
+        const PORT_TOP_PAD = 43.85;
+        const elementsY = [
+            ...model.instances.map(i => [i.renderY - this.INSTANCE_LABEL_HEIGHT, i.renderY + i.blockHeight]),
+            ...model.groups.map(g => [g.renderY, g.renderY + g.renderHeight]),
+        ];
         const inputSW = model.inputSidebarRect ? model.inputSidebarRect.w : 0;
         const outputSW = model.outputSidebarRect ? model.outputSidebarRect.w : 0;
         const networkLeft = contentLeft + inputSW;
@@ -1293,7 +1348,7 @@ class NetworkLayoutEngine {
 
         if (networkW < MIN_NETWORK_WIDTH) {
             const extra = MIN_NETWORK_WIDTH - networkW;
-            const shiftX = extra / 2;
+            const shiftX = model.interfacePorts.length ? 0 : extra / 2; // the bars have their place
             // Center FB instances within the expanded network area
             for (const inst of model.instances) {
                 inst.renderX += shiftX;
@@ -1301,6 +1356,7 @@ class NetworkLayoutEngine {
                     inst.portPositions[pname][0] += shiftX;
                 }
             }
+            for (const group of model.groups) group.renderX += shiftX;
             model.canvasOriginX = (model.canvasOriginX || 0) + shiftX;
             // Expand contentRight to accommodate the wider network area + output sidebar
             contentRight = contentLeft + inputSW + MIN_NETWORK_WIDTH + outputSW;
@@ -1325,14 +1381,28 @@ class NetworkLayoutEngine {
         const borderW = contentRight - contentLeft;
 
         const headerX = borderX;
-        const headerY = contentTop - borderPadV - HEADER_HEIGHT;
+        let headerY = contentTop - borderPadV - HEADER_HEIGHT;
+        let areaBottom = contentBottom + borderPadV;
+        // 4diac IDE starts the area of a type at a multiple of 200 px (243 px here, where a
+        // line has 17 px instead of 14) and ends it at one, so the interface ports have a fixed height relative to the blocks. A
+        // block can therefore be placed such that its lines run straight to the ports.
+        if (model.interfacePorts.length && elementsY.length && !this.SYSTEM_VIEWS.includes(model.rootType)) {
+            const base = 243;
+            const top = Math.min(...elementsY.map(([t]) => t)) - model.canvasOriginY - HEADER_HEIGHT;
+            const bottom = Math.max(...elementsY.map(([, b]) => b)) - model.canvasOriginY;
+            const start = top < 0 ? (Math.trunc(top / base) - 1) * base : 0;
+            const rows = Math.max(...["input", "output"].map(d => model.interfacePorts.filter(p => p.direction === d).length));
+            const used = Math.max(bottom - start, HEADER_HEIGHT + PORT_TOP_PAD + rows * 17);
+            headerY = model.canvasOriginY + start;
+            areaBottom = headerY + Math.max(Math.floor(used / base) + 1, 3) * base;
+        }
         const headerW = borderW;
         const headerH = HEADER_HEIGHT;
 
         model.headerRect = { x: headerX, y: headerY, w: headerW, h: headerH };
 
         const borderY = headerY;
-        const borderH = (contentBottom + borderPadV) - headerY;
+        const borderH = areaBottom - headerY;
 
         model.outerBorderRect = { x: borderX, y: borderY, w: borderW, h: borderH };
 
@@ -1351,7 +1421,7 @@ class NetworkLayoutEngine {
         // Reposition interface port labels relative to header_bottom so they
         // stay near the top of the sidebar regardless of border_pad_v.
         const sidebarRowH2 = 17;
-        const labelTopPad = 35; // gap from header separator to first label
+        const labelTopPad = PORT_TOP_PAD;
         const inputs2 = model.interfacePorts.filter(p => p.direction === 'input');
         const outputs2 = model.interfacePorts.filter(p => p.direction === 'output');
         inputs2.forEach((port, i) => {
@@ -1370,12 +1440,10 @@ class NetworkLayoutEngine {
         const nameOverhang = (inst.figureWidth - inst.blockWidth) / 2;
         let left = inst.renderX - nameOverhang;
         const right = inst.renderX + inst.blockWidth + nameOverhang;
-        const inputNames = new Set([...inst.eventInputs, ...inst.dataInputs].map(p => p.name));
-        for (const [paramName, paramValue] of Object.entries(inst.parameters || {})) {
-            if (paramName.startsWith("__") || !inputNames.has(paramName) || !paramValue) continue;
-            const displayValue = _truncateLabel(paramValue, this.settings.maxValueLabelSize);
+        for (const { value, isDefault } of _inputValues(inst)) {
+            const displayValue = _truncateLabel(value, this.settings.maxValueLabelSize);
             // Matches _renderParameterLabels: text-anchor="end" at x=-3
-            left = Math.min(left, inst.renderX - 3 - this._measureText(displayValue));
+            left = Math.min(left, inst.renderX - 3 - this._measureText(displayValue, isDefault));
         }
         return [left, right];
     }
@@ -1412,6 +1480,13 @@ class NetworkLayoutEngine {
             }
         }
 
+        for (const link of model.links) {
+            for (const [px, py] of linkCurve(instanceMap[link.source], instanceMap[link.target], model.instances).points) {
+                xs.push(px - LINK_WIDTH / 2, px + LINK_WIDTH / 2);
+                ys.push(py - LINK_WIDTH / 2, py + LINK_WIDTH / 2);
+            }
+        }
+
         if (systemView) {
             for (const inst of model.instances) {
                 xs.push(...this._instanceXExtent(inst));
@@ -1422,6 +1497,10 @@ class NetworkLayoutEngine {
                     }
                 }
             }
+        }
+        for (const g of model.groups) {
+            xs.push(g.renderX, g.renderX + g.renderWidth);
+            ys.push(g.renderY, g.renderY + g.renderHeight);
         }
         if (ys.length === 0) ys = model.instances.map(i => i.renderY);
 
@@ -1486,12 +1565,77 @@ class NetworkLayoutEngine {
 }
 
 // ===========================================================================
+// Links
+// ===========================================================================
+
+// Data can flow between two blocks without a connection, by an address or a name. A band shows that: wide, pale and
+// behind everything else, so that nobody takes it for a connection. Dashed lines are none either: in the 4diac IDE
+// they are connections that cannot be fulfilled.
+const LINK_WIDTH = 12;
+const LINK_ARROW = 16;
+const LINK_COLOR = "#5B8DEF";
+const LINK_STEPS = 40;
+
+
+// The course of a band: path data, points along it, its end and the tip of the arrow. Both ends are in the notches beside
+// the type name: no pin, no parameter and no connection is there.
+// Like a wire in Grasshopper it leaves and arrives level and swings between. To the right that is one Bezier curve. With
+// the target below or behind, one curve would have kinks: there it is two halves. They meet halfway or, if blocks are in
+// the way there, at another height: a band that is level with the notches of a block would seem to end in it.
+function linkCurve(source, target, blocks = []) {
+    const middle = inst => inst.renderY + (inst.nameSectionTop + inst.nameSectionBottom) / 2;
+    const x1 = source.renderX + source.blockWidth - 9, y1 = middle(source);
+    const tip = target.renderX + 7, x2 = tip - LINK_ARROW, y2 = middle(target);
+    const dx = x2 - x1, down = y2 < y1 ? -1 : 1, dy = Math.abs(y2 - y1), back = Math.max(0, -dx);
+
+    // share: part of the height that the first half takes; outer, inner: handles at the end and in the middle of a half
+    const halves = (share, handles, angle) => {
+        const mx = (x1 + x2) / 2, my = y1 + (y2 - y1) * share, cos = Math.cos(angle), sin = down * Math.sin(angle);
+        const [[outer1, inner1], [outer2, inner2]] = [handles(share * dy), handles((1 - share) * dy)];
+        return [[[x1, y1], [x1 + outer1, y1], [mx - inner1 * cos, my - inner1 * sin], [mx, my]],
+                [[mx, my], [mx + inner2 * cos, my + inner2 * sin], [x2 - outer2, y2], [x2, y2]]];
+    };
+    const pointsOf = curves => {
+        const points = [[x1, y1]], steps = LINK_STEPS / curves.length;
+        for (const curve of curves) for (let n = 1; n <= steps; n++) points.push(curvePoint(curve, n / steps));
+        return points;
+    };
+    const others = blocks.filter(b => b !== source && b !== target);
+    const hits = curves => pointsOf(curves).filter(([x, y]) => others.some(b =>
+        x > b.renderX && x < b.renderX + b.blockWidth && y > b.renderY - 20 && y < b.renderY + b.blockHeight + 6)).length;
+
+    let curves;
+    if (dx >= Math.max(100, dy / 4)) {
+        const bend = Math.hypot(dx, dy) / 2;
+        curves = [[[x1, y1], [x1 + bend, y1], [x2 - bend, y2], [x2, y2]]];
+    } else if (dy < 240 + 0.4 * back) {
+        // Nearly level: a loop on each side, steep in the middle. The numbers give wide bends at all distances.
+        curves = halves(0.5, () => [395 + 0.07 * back, 460 + 1.04 * back], 1.63);
+    } else {
+        let fewest = Infinity;
+        for (const share of [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65]) {
+            const candidate = halves(share, height => [height * 2 / 3, height * 2 / 3 + 0.45 * back], Math.PI);
+            const count = hits(candidate);
+            if (count < fewest) [fewest, curves] = [count, candidate];
+        }
+    }
+    const text = ([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`;
+    const d = `M ${text([x1, y1])}` + curves.map(c => ` C ${c.slice(1).map(text).join(" ")}`).join("");
+    return { d, points: pointsOf(curves), end: [x2, y2], tip };
+}
+
+function curvePoint(points, t) {
+    const weights = [(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t ** 2 * (1 - t), t ** 3];
+    return [0, 1].map(axis => weights.reduce((sum, w, i) => sum + w * points[i][axis], 0));
+}
+
+// ===========================================================================
 // Connection Router
 // ===========================================================================
 
 class ConnectionRouter {
     constructor() {
-        this.SCALE = 0.15;  // Must match layout engine scale
+        this.SCALE = 0.17;  // Must match layout engine scale
     }
 
     route(conn, model, instanceMap, interfaceMap) {
@@ -1855,9 +1999,13 @@ class NetworkSVGRenderer {
 
         const bounds = layout.getDiagramBounds(model);
         const padding = 7;
-        const vbX = bounds.minX - padding;
+        // The values of the instance stand left of the frame.
+        const values = model.inputSidebarRect ? model.interfaceValues ?? [] : [];
+        const minX = Math.min(bounds.minX, ...values.map(({ value }) => model.inputSidebarRect.x - 3
+            - this._measureText(_truncateLabel(value, this.settings.maxValueLabelSize))));
+        const vbX = minX - padding;
         const vbY = bounds.minY - padding;
-        const vbW = (bounds.maxX - bounds.minX) + padding * 2;
+        const vbW = (bounds.maxX - minX) + padding * 2;
         const vbH = (bounds.maxY - bounds.minY) + padding * 2;
 
         parts.push(this._svgHeader(vbX, vbY, vbW, vbH));
@@ -1989,6 +2137,10 @@ class NetworkSVGRenderer {
             }
         }
 
+        if (model.groups.length > 0) parts.push(this._renderGroups(model));
+
+        if (model.links.length > 0) parts.push(this._renderLinks(model, instanceMap));
+
         // Connections
         const router = new ConnectionRouter();
         parts.push('  <g id="connections">');
@@ -1997,7 +2149,8 @@ class NetworkSVGRenderer {
             if (waypoints.length > 0) {
                 const color = this._getConnectionColor(conn, model, instanceMap);
                 const doubleLine = this._isDoubleLineConnection(conn, model, instanceMap);
-                parts.push(this._renderConnection(waypoints, color, doubleLine));
+                const { attributes, title } = _endsOf(conn.source, conn.destination);
+                parts.push(`    <g ${attributes}>${title}`, this._renderConnection(waypoints, color, doubleLine), '    </g>');
             }
         }
         parts.push('  </g>');
@@ -2005,9 +2158,14 @@ class NetworkSVGRenderer {
         // Interface ports
         parts.push('  <g id="interface_ports">');
         for (const ip of model.interfacePorts) {
-            parts.push(this._renderInterfacePort(ip));
+            parts.push(this._portGroup(ip, this._renderInterfacePort(ip)));
         }
         parts.push('  </g>');
+        if (values.length > 0) {
+            parts.push('  <g id="interface_values">');
+            for (const v of values) parts.push(this._renderValue(v, model.inputSidebarRect.x - 3, interfaceMap[v.name].renderY));
+            parts.push('  </g>');
+        }
 
         // Instances
         parts.push('  <g id="instances">');
@@ -2015,6 +2173,8 @@ class NetworkSVGRenderer {
             parts.push(this._renderInstance(inst));
         }
         parts.push('  </g>');
+
+        if (model.links.some(link => link.label)) parts.push(this._renderLinkLabels(model, layout, instanceMap));
 
         if (model.extraSvg) parts.push(model.extraSvg);
 
@@ -2046,10 +2206,79 @@ class NetworkSVGRenderer {
      width="${Math.round(vbW)}" height="${Math.round(vbH)}">${this.FONT_FACE_STYLE}${shadowDefs}`;
     }
 
+    // The colors come from the caller and are the same in every theme.
+    // Like GroupFigure of the 4diac IDE: a tab with the name on top of the area, below it the comment over a line. The
+    // measures are those of the figure at the line height of the canvas, 15 pixels.
+    _renderGroups(model) {
+        const r = 3, filterAttr = this.showShadow ? ' filter="url(#dropShadow)"' : '';
+        const parts = ['  <g id="groups">'];
+        for (const group of model.groups) {
+            const lines = _commentLines(group.comment);
+            const w = Math.max(group.renderWidth - 5, 2 * r), h = Math.max(group.renderHeight - 7, 20);
+            const tab = Math.min(group.nameWidth, w);
+            // A tab nearly as wide as the area has no room for the corner beside it.
+            const shoulder = tab > w - r ? `L ${tab.toFixed(1)} 13` : `L ${tab.toFixed(1)} 12 L ${(w - r).toFixed(1)} 12 A ${r} ${r} 0 0 1 ${w.toFixed(1)} ${12 + r}`;
+            const outline = `M ${r} 0 L ${(tab - r).toFixed(1)} 0 A ${r} ${r} 0 0 1 ${tab.toFixed(1)} ${r} ${shoulder}`
+                + ` L ${w.toFixed(1)} ${(h - r).toFixed(1)} A ${r} ${r} 0 0 1 ${(w - r).toFixed(1)} ${h.toFixed(1)}`
+                + ` L ${r} ${h.toFixed(1)} A ${r} ${r} 0 0 1 0 ${(h - r).toFixed(1)} L 0 ${r} A ${r} ${r} 0 0 1 ${r} 0 Z`;
+            const text = (content, y, weight) => `      <text x="5" y="${y.toFixed(1)}" font-family="${this.FONT_FAMILY}"`
+                + ` font-size="${this.FONT_SIZE}"${weight} fill="#000000">${_xmlEscape(content)}</text>`;
+            const lineY = 12 + 7.5 + 15 * Math.max(lines.length, 1);
+            parts.push(`    <g id="group_${_xmlEscape(group.name)}" transform="translate(${(group.renderX + 2).toFixed(1)}, ${(group.renderY + 2).toFixed(1)})">`);
+            parts.push(`      <path d="${outline}" fill="#FFFFFF" stroke="${this.BLOCK_STROKE_COLOR}" stroke-width="1"${filterAttr}/>`);
+            parts.push(text(group.name, 10.5, ' font-weight="bold"'));
+            lines.forEach((line, n) => parts.push(text(line, 12 + 7.5 + 15 * n + 11, "")));
+            parts.push(`      <line x1="5" y1="${lineY.toFixed(1)}" x2="${(w - 5).toFixed(1)}" y2="${lineY.toFixed(1)}" stroke="#333333" stroke-width="1"/>`);
+            parts.push('    </g>');
+        }
+        parts.push('  </g>');
+        return parts.join("\n");
+    }
+
+    _renderLinks(model, instanceMap) {
+        const parts = ['  <g id="links">'];
+        for (const link of model.links) {
+            const { d, end: [x, y], tip } = linkCurve(instanceMap[link.source], instanceMap[link.target], model.instances);
+            const color = _xmlEscape(link.color || LINK_COLOR);
+            const { attributes, title } = _endsOf(link.source, link.target, link.label);
+            parts.push(`    <g ${attributes}>${title}`);
+            parts.push(`    <path d="${d}" fill="none" stroke="${color}" stroke-width="${LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>`);
+            parts.push(`    <polygon points="${x.toFixed(1)},${(y - 8).toFixed(1)} ${tip.toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${(y + 8).toFixed(1)}" fill="${color}" fill-opacity="0.6" data-theme="fixed"/>`);
+            parts.push('    </g>');
+        }
+        parts.push('  </g>');
+        return parts.join("\n");
+    }
+
+    // On top, each at the first place along its band that is free of blocks and other labels.
+    _renderLinkLabels(model, layout, instanceMap) {
+        const taken = model.instances.map(inst => {
+            const [left, right] = layout._instanceXExtent(inst);
+            return [left, inst.renderY - layout.INSTANCE_LABEL_HEIGHT, right, inst.renderY + inst.blockHeight];
+        });
+        const parts = ['  <g id="link_labels">'];
+        for (const link of model.links) {
+            if (!link.label) continue;
+            const { points } = linkCurve(instanceMap[link.source], instanceMap[link.target], model.instances);
+            const half = this._measureText(link.label) / 2 + 3;
+            const boxes = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8].map(t => {
+                const [x, y] = points[Math.round(t * LINK_STEPS)];
+                return [x - half, y - 9, x + half, y + 9];
+            });
+            const isFree = b => !taken.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+            const box = boxes.find(isFree) || boxes[0];
+            taken.push(box);
+            const x = (box[0] + box[2]) / 2, y = (box[1] + box[3]) / 2 + this.FONT_SIZE * 0.35;
+            parts.push(`    <text ${_endsOf(link.source, link.target).attributes} x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}" fill="#333333" stroke="white" stroke-width="4" paint-order="stroke" text-anchor="middle">${_xmlEscape(link.label)}</text>`);
+        }
+        parts.push('  </g>');
+        return parts.join("\n");
+    }
+
     // Instance rendering
     _renderInstance(inst) {
         const parts = [];
-        parts.push(`    <g id="fb_${inst.name.replace("/", ".")}" transform="translate(${inst.renderX.toFixed(1)}, ${inst.renderY.toFixed(1)})">`);
+        parts.push(`    <g id="fb_${_xmlEscape(inst.name.replace("/", "."))}" data-type="${_xmlEscape(inst.typeName)}" transform="translate(${inst.renderX.toFixed(1)}, ${inst.renderY.toFixed(1)})">`);
         parts.push(this._renderBlockOutline(inst));
         if (inst.mappingColor) parts.push(this._renderMappingBar(inst));
         parts.push(this._renderNameSection(inst));
@@ -2100,7 +2329,8 @@ class NetworkSVGRenderer {
     _renderNameSection(inst) {
         const centerY = inst.nameSectionTop + (inst.nameSectionBottom - inst.nameSectionTop) / 2;
         const w = inst.blockWidth;
-        const shortType = _truncateLabel(inst.typeName.includes("::") ? inst.typeName.split("::").pop() : inst.typeName, this.settings.maxTypeLabelSize);
+        const localType = inst.typeName.split("::").pop();
+        const shortType = _truncateLabel(localType, this.settings.maxTypeLabelSize);
 
         let iconLetter;
         if (inst.fbType === "Adapter") iconLetter = "A";
@@ -2163,7 +2393,7 @@ class NetworkSVGRenderer {
             fill="#87CEEB" stroke="#1565C0" stroke-width="1"/>${iconContent}
       <text x="${textX}" y="${centerY + 4}"
             font-family="${this.FONT_FAMILY_ITALIC}" font-size="${this.FONT_SIZE}"
-            fill="#000000">${shortType}</text>`;
+            fill="#000000">${_shortText(localType, this.settings.maxTypeLabelSize, inst.typeName)}</text>`;
     }
 
     _miniFbPath(x, y, w, h) {
@@ -2178,7 +2408,7 @@ class NetworkSVGRenderer {
         return `      <!-- Instance Name -->
       <text x="${labelX}" y="${labelY}"
             font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-            fill="#000000" text-anchor="middle">${inst.label}</text>`;
+            fill="#000000" text-anchor="middle">${_xmlEscape(inst.label)}</text>`;
     }
 
     // Bar in the device color along the bottom edge of a mapped block.
@@ -2218,13 +2448,13 @@ class NetworkSVGRenderer {
         // Event inputs – centered in each row
         let y = 2 + this.PORT_ROW_HEIGHT / 2;  // 2px top padding
         for (const p of inst.eventInputs) {
-            parts.push(this._renderPortLeft(p, y, this.EVENT_PORT_COLOR));
+            parts.push(this._portGroup(p, this._renderPortLeft(p, y, this.EVENT_PORT_COLOR)));
             y += this.PORT_ROW_HEIGHT;
         }
 
         y = 2 + this.PORT_ROW_HEIGHT / 2;  // 2px top padding
         for (const p of inst.eventOutputs) {
-            parts.push(this._renderPortRight(p, y, inst.blockWidth, this.EVENT_PORT_COLOR));
+            parts.push(this._portGroup(p, this._renderPortRight(p, y, inst.blockWidth, this.EVENT_PORT_COLOR)));
             y += this.PORT_ROW_HEIGHT;
         }
 
@@ -2237,13 +2467,13 @@ class NetworkSVGRenderer {
 
         let y = baseY + 1 + this.PORT_ROW_HEIGHT / 2;  // 1px top padding
         for (const p of inst.dataInputs) {
-            parts.push(this._renderPortLeft(p, y, this._getPortColor(p.portType)));
+            parts.push(this._portGroup(p, this._renderPortLeft(p, y, this._getPortColor(p.portType))));
             y += this.PORT_ROW_HEIGHT;
         }
 
         y = baseY + 1 + this.PORT_ROW_HEIGHT / 2;  // 1px top padding
         for (const p of inst.dataOutputs) {
-            parts.push(this._renderPortRight(p, y, inst.blockWidth, this._getPortColor(p.portType)));
+            parts.push(this._portGroup(p, this._renderPortRight(p, y, inst.blockWidth, this._getPortColor(p.portType))));
             y += this.PORT_ROW_HEIGHT;
         }
 
@@ -2251,7 +2481,8 @@ class NetworkSVGRenderer {
     }
 
     _renderParameterLabels(inst) {
-        if (!inst.parameters || Object.keys(inst.parameters).length === 0) return "";
+        const values = _inputValues(inst);
+        if (values.length === 0) return "";
 
         const parts = [];
 
@@ -2270,21 +2501,16 @@ class NetworkSVGRenderer {
             y += this.PORT_ROW_HEIGHT;
         }
 
-        for (const [paramName, paramValue] of Object.entries(inst.parameters)) {
-            if (paramName.startsWith("__") || !paramValue) continue;
-            if (!(paramName in portYMap)) continue;
-            const py = portYMap[paramName];
-            let displayValue = _truncateLabel(paramValue, this.settings.maxValueLabelSize);
-            displayValue = _xmlEscape(displayValue);
-            const textX = -3;
-            const textY = py + this.FONT_SIZE * 0.35;
-            parts.push(
-                `      <text x="${textX}" y="${textY.toFixed(1)}"` +
-                ` font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"` +
-                ` fill="#000000" text-anchor="end">${displayValue}</text>`);
-        }
+        for (const value of values) parts.push(this._renderValue(value, -3, portYMap[value.name]));
 
         return parts.join("\n");
+    }
+
+    _renderValue({ value, isDefault }, x, y) {
+        return `      <text x="${x}" y="${(y + this.FONT_SIZE * 0.35).toFixed(1)}"` +
+            ` font-family="${isDefault ? this.FONT_FAMILY_ITALIC : this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"` +
+            ` fill="${isDefault ? DEFAULT_VALUE_COLOR : "#000000"}"` +
+            ` text-anchor="end">${_shortText(value, this.settings.maxValueLabelSize)}</text>`;
     }
 
     _renderAdapterPorts(inst) {
@@ -2294,17 +2520,21 @@ class NetworkSVGRenderer {
 
         let y = baseY + this.PORT_ROW_HEIGHT / 2;
         for (const p of inst.sockets) {
-            parts.push(this._renderSocketPort(p, y));
+            parts.push(this._portGroup(p, this._renderSocketPort(p, y)));
             y += this.PORT_ROW_HEIGHT;
         }
 
         y = baseY + this.PORT_ROW_HEIGHT / 2;
         for (const p of inst.plugs) {
-            parts.push(this._renderPlugPort(p, y, inst.blockWidth));
+            parts.push(this._portGroup(p, this._renderPlugPort(p, y, inst.blockWidth)));
             y += this.PORT_ROW_HEIGHT;
         }
 
         return parts.join("\n");
+    }
+
+    _portGroup(port, drawn) {
+        return `      <g data-port="${_xmlEscape(port.name)}">\n${drawn}\n      </g>`;
     }
 
     _renderPortLeft(port, y, color) {
@@ -2314,7 +2544,7 @@ class NetworkSVGRenderer {
         const triPts = `${triX},${triY - th/2} ${triX + tw},${triY} ${triX},${triY + th/2}`;
         const textX = triX + tw + 1;
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
+        const displayName = _shortText(port.name, this.settings.maxPinLabelSize);
         return `      <polygon points="${triPts}" fill="${color}"/>
       <text x="${textX}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000">${displayName}</text>`;
@@ -2326,7 +2556,7 @@ class NetworkSVGRenderer {
         const triX = blockWidth - tw;  // tip at right FB border
         const triPts = `${triX},${triY - th/2} ${triX + tw},${triY} ${triX},${triY + th/2}`;
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
+        const displayName = _shortText(port.name, this.settings.maxPinLabelSize);
         return `      <polygon points="${triPts}" fill="${color}"/>
       <text x="${triX - 1}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000" text-anchor="end">${displayName}</text>`;
@@ -2341,7 +2571,7 @@ class NetworkSVGRenderer {
         const pathD = `M ${rx} ${ry} L ${ns} ${ry} L ${ns} ${ry + nd} L ${ns + nw} ${ry + nd} L ${ns + nw} ${ry} L ${rx + rw} ${ry} L ${rx + rw} ${ry + rh} L ${ns + nw} ${ry + rh} L ${ns + nw} ${ry + rh - nd} L ${ns} ${ry + rh - nd} L ${ns} ${ry + rh} L ${rx} ${ry + rh} Z`;
 
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
+        const displayName = _shortText(port.name, this.settings.maxPinLabelSize);
         return `      <path d="${pathD}" fill="none" stroke="${this.ADAPTER_PORT_COLOR}" stroke-width="1"/>
       <text x="${rx + rw + 3}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000">${displayName}</text>`;
@@ -2356,7 +2586,7 @@ class NetworkSVGRenderer {
         const pathD = `M ${rx} ${ry} L ${ns} ${ry} L ${ns} ${ry + nd} L ${ns + nw} ${ry + nd} L ${ns + nw} ${ry} L ${rx + rw} ${ry} L ${rx + rw} ${ry + rh} L ${ns + nw} ${ry + rh} L ${ns + nw} ${ry + rh - nd} L ${ns} ${ry + rh - nd} L ${ns} ${ry + rh} L ${rx} ${ry + rh} Z`;
 
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(port.name, this.settings.maxPinLabelSize));
+        const displayName = _shortText(port.name, this.settings.maxPinLabelSize);
         return `      <path d="${pathD}" fill="${this.ADAPTER_PORT_COLOR}"/>
       <text x="${rx - 3}" y="${textY}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
             fill="#000000" text-anchor="end">${displayName}</text>`;
@@ -2421,7 +2651,7 @@ class NetworkSVGRenderer {
 
         const tw = this.TRIANGLE_WIDTH, th = this.TRIANGLE_HEIGHT;
         const textY = y + this.FONT_SIZE * 0.35;
-        const displayName = _xmlEscape(_truncateLabel(ip.name, this.settings.maxInterfaceBarSize));
+        const displayName = _shortText(ip.name, this.settings.maxInterfaceBarSize);
 
         // Adapter ports use socket/plug symbols
         if (ip.category === "adapter") {
@@ -2518,11 +2748,13 @@ class NetworkSVGRenderer {
  *   data types (.dtp) have the key "Name.dtp"
  * @returns {string} SVG content
  */
+// options.instance shows the type as the inside of one instance, with its values: see _interfaceValues.
 function convertNetworkToSvg(xmlString, options = {}) {
     const settings = options.settings || (options.settingsIni ? loadBlockSizeSettings(options.settingsIni) : new BlockSizeSettings(options.blockSizeSettings || {}));
 
     const parser = new NetworkParser();
     const model = parser.parse(xmlString);
+    if (options.instance) model.interfaceValues = _interfaceValues(model, options.instance);
 
     return renderNetworkModel(model, new TypeResolver(options.typeLibXmls || {}), { ...options, settings });
 }
@@ -2579,12 +2811,13 @@ function loadTypeLibraryFromDisk(typeLibPaths, inputDir) {
 }
 
 /**
- * Write the bundled TGL fonts the drawing uses into its @font-face rules (Node.js only).
+ * Write the bundled TGL fonts the drawing uses into its @font-face rules.
  * Without this the fonts must be installed, and Safari ignores even those.
+ * @param {string} svg - Output of one of the converters
+ * @param {Object} [fonts] - Base64 text of the font files by face name; needed in the browser, Node.js reads them itself
  */
-function embedFonts(svg) {
-    const fs = require('fs');
-    const path = require('path');
+function embedFonts(svg, fonts = null) {
+    const read = face => require('fs').readFileSync(require('path').join(__dirname, 'tgl', `${face}.ttf`)).toString('base64');
     const end = svg.indexOf("</style>");
     let style = svg.slice(0, Math.max(end, 0));
     const body = svg.slice(Math.max(end, 0));
@@ -2592,7 +2825,7 @@ function embedFonts(svg) {
     for (const face of ["TGL 0-17_std", "TGL 0-16_std"]) {
         const source = `src: local("${face}")`;
         if (style.includes(source) && body.includes(face)) {
-            const data = fs.readFileSync(path.join(__dirname, 'tgl', `${face}.ttf`)).toString('base64');
+            const data = fonts ? fonts[face] : read(face);
             style = style.replace(source, `${source}, url("data:font/ttf;base64,${data}") format("truetype")`);
             embedded = true;
         }
@@ -2610,10 +2843,11 @@ function embedFonts(svg) {
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+        Group,
         convertNetworkToSvg, embedFonts,
         NetworkParser, TypeResolver, NetworkLayoutEngine, ConnectionRouter, NetworkSVGRenderer,
         NetworkModel, FBInstance, Connection, InterfacePort, Port,
-        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _xmlEscape, _commentLines,
+        BlockSizeSettings, loadBlockSizeSettings, _truncateLabel, _shortText, _xmlEscape, _commentLines,
         renderNetworkModel, loadTypeLibraryFromDisk, typeFileKey, VERSION
     };
 

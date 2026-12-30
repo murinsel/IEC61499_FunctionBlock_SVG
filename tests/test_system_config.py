@@ -17,11 +17,11 @@ class ConfigChecks:
         return [[tuple(map(float, p.split(","))) for p in e.get("points").split()] for e in by_class(svg, "link")]
 
     def test_segment_geometry(self):
-        self.assertEqual(box(self.config(), "segment_Net"), (90, 45, 300, 29))
+        self.assertEqual(box(self.config(), "segment_Net"), (102, 51, 340, 29))
 
     def test_device_geometry(self):
         x, y, width, height = box(self.config(), "device_PLC")
-        self.assertEqual((x, y), (75, 167))  # 1000 * 0.15 + one line for the name
+        self.assertEqual((x, y), (85, 187))  # 1000 * 0.17 + one line for the name
         self.assertEqual(height, (17 + 10 + 1) + (3 * 17 + 1) + 2 * 21)
         self.assertEqual(width, len("RES1:MINI_RES") * CHAR_WIDTH + 10 + 10)
 
@@ -44,15 +44,15 @@ class ConfigChecks:
         svg = self.config()
         (start, end), _ = self.links(svg)
         x, y, w, h = box(svg, "device_PLC")
-        self.assertEqual(start, (end[0], 74))
+        self.assertEqual(start, (end[0], 80))
         self.assertAlmostEqual(end[1], y - 17, delta=0.1)
         self.assertTrue(x <= end[0] <= x + w)
 
     def test_link_beside_segment_has_one_bend(self):
         svg = self.config()
         _, (start, bend, end) = self.links(svg)
-        self.assertEqual(start, (390, 59.5))
-        self.assertEqual(bend, (end[0], 59.5))
+        self.assertEqual(start, (442, 65.5))
+        self.assertEqual(bend, (end[0], 65.5))
         self.assertAlmostEqual(end[0], box(svg, "device_Panel")[0], delta=0.1)
 
     def test_link_style(self):

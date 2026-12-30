@@ -8,17 +8,18 @@ diagrams in the style of 4diac IDE's network view.
 Shows FB instances as boxes with event/data/adapter connections routed between them.
 """
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 import xml.etree.ElementTree as ET
 import argparse
 import base64
 import configparser
 import sys
+import math
 import os
 from pathlib import Path
 from dataclasses import dataclass, field
-from typing import Optional, Dict, List, Tuple
+from typing import Optional, Dict, List, Sequence, Tuple
 
 # Try to import Pillow for accurate text measurement
 try:
@@ -273,6 +274,19 @@ def _truncate_label(text: str, max_len: int) -> str:
     return text[:max_len] + "…"
 
 
+def _ends_of(source: str, target: str, label: str = "") -> Tuple[str, str]:
+    """The ends of a line for scripts, as attributes, and as text under the pointer, as a title."""
+    start, end = _xml_escape(source), _xml_escape(target)
+    prefix = f"{_xml_escape(label)}: " if label else ""
+    return f'data-source="{start}" data-target="{end}"', f"<title>{prefix}{start} → {end}</title>"
+
+
+def _short_text(text: str, max_len: int, full: str = "") -> str:
+    """Content of a <text>. A shortened one has the full text as its title: viewers show it under the pointer."""
+    short = _truncate_label(text, max_len)
+    return _xml_escape(short) + ("" if short == text else f"<title>{_xml_escape(full or text)}</title>")
+
+
 def _split_endpoint(endpoint: str) -> List[str]:
     """Split Instance.Port or Instance.Port.Field into [instance, port path]; an interface port stays alone."""
     return endpoint.split(".", 1)
@@ -298,6 +312,18 @@ class Port:
     port_type: str = ""
     comment: str = ""
     associated_vars: list = field(default_factory=list)  # WITH associations (event→data var names)
+    initial_value: str = ""  # set by the type
+
+
+# Values of the data types, written like the 4diac IDE does.
+TYPE_DEFAULTS = {
+    "BOOL": "FALSE", "BYTE": "16#00", "WORD": "16#0000", "DWORD": "16#00000000", "LWORD": "16#0000000000000000",
+    "SINT": "0", "INT": "0", "DINT": "0", "LINT": "0", "USINT": "0", "UINT": "0", "UDINT": "0", "ULINT": "0",
+    "REAL": "0.0", "LREAL": "0.0", "STRING": "''", "WSTRING": '""', "TIME": "T#0s", "LTIME": "LT#0s",
+    "DATE": "D#1970-01-01", "LDATE": "LD#1970-01-01", "TIME_OF_DAY": "TOD#00:00:00", "LTIME_OF_DAY": "LTOD#00:00:00",
+    "DATE_AND_TIME": "DT#1970-01-01-00:00:00", "LDATE_AND_TIME": "LDT#1970-01-01-00:00:00",
+}
+DEFAULT_VALUE_COLOR = "#808080"
 
 
 @dataclass
@@ -339,10 +365,26 @@ class FBInstance:
     is_type_fb: bool = False     # FB owned by the resource type; draws the lock
     interface_fixed: bool = False  # ports already set, skip type resolution
     port_links: Dict[str, List[str]] = field(default_factory=dict)  # port -> remote endpoints
+    connected_inputs: set = field(default_factory=set)  # data inputs with a connection, here or to another resource
 
     @property
     def label(self) -> str:
         return self.display_name or self.name
+
+
+def _input_values(inst: FBInstance) -> List[Tuple[str, str, bool]]:
+    """Return what stands left of the inputs as (port, value, is default).
+
+    These are the values set at the instance, and the defaults of the inputs that have neither a value nor a connection.
+    """
+    names = {p.name for p in inst.event_inputs + inst.data_inputs}
+    values = [(name, value, False) for name, value in inst.parameters.items()
+              if not name.startswith("__") and name in names and value]
+    for port in inst.data_inputs:
+        value = port.initial_value or TYPE_DEFAULTS.get(port.port_type)
+        if value and not inst.parameters.get(port.name) and port.name not in inst.connected_inputs:
+            values.append((port.name, value, True))
+    return values
 
 
 @dataclass
@@ -363,8 +405,31 @@ class InterfacePort:
     port_type: str = ""
     direction: str = "input"     # "input" (left) or "output" (right)
     category: str = "data"       # "event", "data", or "adapter"
+    initial_value: str = ""      # set by the type
     render_x: float = 0
     render_y: float = 0
+
+
+@dataclass
+class Group:
+    """A <Group>: the frame the 4diac IDE draws around blocks that belong together."""
+    name: str
+    comment: str = ""
+    x: float = 0
+    y: float = 0
+    width: float = 0
+    height: float = 0
+    # Layout fields, in pixels
+    render_x: float = 0
+    render_y: float = 0
+    render_width: float = 0
+    render_height: float = 0
+    name_width: float = 0
+
+    @property
+    def head_height(self) -> float:
+        """Head in canvas units: the name, half a line, the comment, half a line."""
+        return (2 + max(len(_comment_lines(self.comment)), 1)) * 100
 
 
 @dataclass
@@ -374,8 +439,10 @@ class NetworkModel:
     comment: str = ""
     root_type: str = ""          # "SubAppType", "FBType", "Application", "Resource", "SystemConfiguration"
     instances: List[FBInstance] = field(default_factory=list)
+    groups: List[Group] = field(default_factory=list)
     connections: List[Connection] = field(default_factory=list)
     interface_ports: List[InterfacePort] = field(default_factory=list)
+    interface_values: List[Tuple[str, str, bool]] = field(default_factory=list)  # see _interface_values
     # Sidebar geometry (set by layout engine)
     input_sidebar_width: float = 0
     output_sidebar_width: float = 0
@@ -388,6 +455,19 @@ class NetworkModel:
     canvas_origin_x: float = 0   # pixel x corresponding to canvas x=0
     canvas_origin_y: float = 0   # pixel y corresponding to canvas y=0
     extra_svg: str = ""          # pre-rendered content drawn inside the frame
+    links: List[dict] = field(default_factory=list)  # source, target, label, color: instance names, drawn as bands
+
+
+def _interface_values(model: NetworkModel, instance: dict) -> List[Tuple[str, str, bool]]:
+    """_input_values for a type that is shown as the inside of one instance.
+
+    `instance` holds the values set at it, "parameters", and the names of its inputs with a connection, "connected".
+    """
+    def inputs(category: str) -> list:
+        return [p for p in model.interface_ports if p.direction == "input" and p.category == category]
+    outside = FBInstance(name="", event_inputs=inputs("event"), data_inputs=inputs("data"),
+                         parameters=instance.get("parameters", {}), connected_inputs=set(instance.get("connected", ())))
+    return _input_values(outside)
 
 
 # ===========================================================================
@@ -488,7 +568,8 @@ class NetworkParser:
                     name=var.get("Name", ""),
                     port_type=var.get("Type", ""),
                     direction="input",
-                    category="data"
+                    category="data",
+                    initial_value=var.get("InitialValue", "")
                 ))
 
         # Data outputs
@@ -550,7 +631,8 @@ class NetworkParser:
                     name=var.get("Name", ""),
                     port_type=var.get("Type", ""),
                     direction="input",
-                    category="data"
+                    category="data",
+                    initial_value=var.get("InitialValue", "")
                 ))
 
         # Data outputs
@@ -592,7 +674,19 @@ class NetworkParser:
                 model.instances.append(inst)
 
     def _parse_network_contents(self, network: ET.Element, model: NetworkModel):
-        """Parse FB/SubApp instances and connections from network element."""
+        """Parse FB/SubApp instances, groups and connections from network element."""
+        for elem in network.findall("Group"):
+            x, y, width, height = (float(elem.get(key) or "0") for key in ("x", "y", "width", "height"))
+            model.groups.append(Group(elem.get("Name", ""), elem.get("Comment", ""), x, y, width, height))
+
+        def place_in_group(elem: ET.Element, inst: FBInstance):
+            """A block in a group has its position from the corner of the area below the head, one line from the left side."""
+            member = next((a.get("Value", "") for a in elem.findall("Attribute") if a.get("Name") == "GroupName"), None)
+            group = next((g for g in model.groups if g.name == member), None)
+            if group:
+                inst.x += group.x + 100
+                inst.y += group.y + group.head_height
+
         # Parse FB instances
         for fb_elem in network.findall("FB"):
             inst = FBInstance(
@@ -608,6 +702,7 @@ class NetworkParser:
             for attr in fb_elem.findall("Attribute"):
                 if attr.get("Name") == "DataType":
                     inst.parameters["__DataType__"] = attr.get("Value", "")
+            place_in_group(fb_elem, inst)
             model.instances.append(inst)
 
         # Parse SubApp instances
@@ -622,6 +717,7 @@ class NetworkParser:
             )
             for param in sub_elem.findall("Parameter"):
                 inst.parameters[param.get("Name", "")] = param.get("Value", "")
+            place_in_group(sub_elem, inst)
             model.instances.append(inst)
 
         # Parse connections
@@ -726,6 +822,12 @@ class TypeResolver:
                     self._resolve_instance(inst, model)
             self._add_struct_fields(inst, model)
             self._set_field_types(inst)
+            inst.connected_inputs = set(inst.port_links)
+        by_name = {inst.name: inst for inst in model.instances}
+        for conn in model.connections:
+            name, *port = _split_endpoint(conn.destination)
+            if conn.conn_type == "data" and port and name in by_name:
+                by_name[name].connected_inputs.add(port[0])
 
     def _add_struct_fields(self, inst: FBInstance, model: NetworkModel):
         """Give struct fields used by parameters and connections (Port.Field) their own ports, like the 4diac IDE."""
@@ -908,7 +1010,8 @@ class TypeResolver:
                 result['data_inputs'].append(Port(
                     name=var.get("Name", ""),
                     port_type=self._build_type_string(var),
-                    comment=var.get("Comment", "")
+                    comment=var.get("Comment", ""),
+                    initial_value=var.get("InitialValue", "")
                 ))
 
         # Data outputs
@@ -1067,20 +1170,20 @@ class NetworkLayoutEngine:
 
     # Layout constants – calibrated to match 4diac IDE at 100 % zoom
     # Visual lineHeight = 17 (TGL 0-17_std @ 12pt port-to-port spacing)
-    # Coordinate SCALE = 0.15 (Menlo-12 lineHeight=15: 15/100 = 0.15, confirmed
-    #   by retina measurement: all 9 pairwise Y-axis checks give exactly 0.15)
+    # Coordinate SCALE = 0.17: a line is 100 units (IEC 61499-2, Annex B.1) and one row of
+    #   ports, as in 4diac IDE with its default fonts. Ports a row apart are 100 units apart.
     PORT_ROW_HEIGHT = 17
     BLOCK_PADDING = 10
     NAME_SECTION_HEIGHT = 14  # notch height matching 4diac IDE
     BLOCK_MARGIN_PX = 2       # SWT GridLayout margins: marginHeight=1 per section, net +2
-    INSTANCE_LABEL_HEIGHT = 15  # Coordinate-system lineHeight (Menlo-12: 15px)
+    INSTANCE_LABEL_HEIGHT = 15
     CONNECTOR_WIDTH = 10
     TRIANGLE_WIDTH = 5
     TRIANGLE_HEIGHT = 10
     FONT_SIZE = 12
     MARGIN = 60           # Margin around the diagram for interface ports
     EMPTY_BODY_EXTRA = 10  # extra height of the lower part when it has no ports
-    SCALE = 0.15          # 4diac canvas units → SVG pixels (lineHeight/100 = 15/100)
+    SCALE = 0.17          # 4diac canvas units → SVG pixels (lineHeight/100)
     MAPPING_BAR_HEIGHT = 7
     FRAME_CLEARANCE = 20  # minimum distance between content and frame
     SYSTEM_VIEWS = ("Application", "Resource")
@@ -1276,12 +1379,13 @@ class NetworkLayoutEngine:
 
     def _position_instances(self, model: NetworkModel):
         """Map XML canvas coordinates to SVG render positions."""
-        if not model.instances:
+        elements = model.instances + model.groups
+        if not elements:
             return
 
         # Find coordinate bounds
-        min_x = min(inst.x for inst in model.instances)
-        min_y = min(inst.y for inst in model.instances)
+        min_x = min(e.x for e in elements)
+        min_y = min(e.y for e in elements)
 
         # Apply scale and offset.
         # In 4diac IDE, (x, y) is the top-left of the entire figure including the
@@ -1294,6 +1398,12 @@ class NetworkLayoutEngine:
             inst.render_x += (inst.figure_width - inst.block_width) / 2
             inst.render_y = (inst.y - min_y) * self.SCALE + self.MARGIN
             inst.render_y += self.INSTANCE_LABEL_HEIGHT
+        for group in model.groups:
+            group.render_x = (group.x - min_x) * self.SCALE + self.MARGIN
+            group.render_y = (group.y - min_y) * self.SCALE + self.MARGIN
+            group.render_width = group.width * self.SCALE
+            group.render_height = group.height * self.SCALE
+            group.name_width = self._measure_text(group.name, bold=True) + 10
 
         # Store the mapping from canvas origin (0, 0) to pixel coordinates.
         # This is needed by the connection router: for interface→FB connections,
@@ -1414,114 +1524,35 @@ class NetworkLayoutEngine:
         else:
             inst_min_x, inst_max_x = self.MARGIN, self.MARGIN + 200
             inst_min_y, inst_max_y = self.MARGIN, self.MARGIN + 200
+        for g in model.groups:
+            inst_min_x = min(inst_min_x, g.render_x)
+            inst_max_x = max(inst_max_x, g.render_x + g.render_width)
+            inst_min_y = min(inst_min_y, g.render_y)
+            inst_max_y = max(inst_max_y, g.render_y + g.render_height)
 
-        # Position sidebars based on dx1-derived turn points.
-        #
-        # Input (left) sidebar:
-        #   turn_x = sidebar_right + dx1 * SCALE
-        #   Each turn must fit before its destination FB, giving a per-connection
-        #   constraint: sidebar_right < dest_FB_left - dx1 * SCALE.
-        #   We use the tightest constraint (minimum) and apply a 0.88 factor
-        #   to match 4diac IDE, which lets the largest turns extend slightly
-        #   past the closest FB (drawn behind it).
-        #
-        # Output (right) sidebar:
-        #   turn_x = src_port_x + dx1 * SCALE
-        #   The sidebar must be to the RIGHT of ALL turn points.
-        #   We take the maximum turn_x and add padding.
-        input_port_names = {p.name for p in inputs}
-        output_port_names = {p.name for p in outputs}
-        instance_map_tmp = {inst.name: inst for inst in model.instances}
+        # 4diac IDE starts the area of a type at a multiple of 400 px (486 px here, where a
+        # line has 17 px instead of 14) and ends it at one. The left bar stands at the start,
+        # so the lines from it have a fixed place relative to the blocks.
+        base = 486
+        extents = [self._instance_x_extent(i) for i in model.instances]
+        extents += [(g.render_x, g.render_x + g.render_width) for g in model.groups]
+        extents = extents or [(inst_min_x, inst_max_x)]
+        left = min(l for l, _ in extents) - model.canvas_origin_x - input_sidebar_w
+        start = (int(left / base) - 1) * base if left < 0 else 0
+        input_sidebar_left = model.canvas_origin_x + start
+        input_sidebar_right = input_sidebar_left + input_sidebar_w
 
-        # --- Input (left) sidebar positioning ---
-        # The sidebar must be left of all connection turn points that run between
-        # it and the leftmost blocks.  For each interface→FB connection, the turn
-        # point is at sidebar_right + dx1 * SCALE.  We only consider connections
-        # whose turn point would actually fall left of the destination FB (i.e.
-        # dx1 * SCALE < dest_render_x - sidebar_right).  Since we don't know
-        # sidebar_right yet, we filter by dx1 * SCALE < dest_render_x - inst_min_x
-        # (turn point is left of the dest FB relative to the network left edge).
-        # Only consider turn points that fall between the sidebar and the
-        # destination FB.  The turn point is at sidebar_right + dx1_px; it must
-        # be left of the destination FB: dx1_px < dest_render_x - sidebar_right.
-        # Since sidebar_right ≈ inst_min_x - gap, we approximate the filter as:
-        # the turn point should be closer to the sidebar than to the dest FB,
-        # i.e. dx1_px < half the distance from inst_min_x to dest FB.
-        max_turn_offset = 0.0
+        # The right bar stands behind all blocks and behind the lines that turn there.
+        right = max(r for _, r in extents)
+        blocks = {i.name: i for i in model.instances}
         for conn in model.connections:
-            src_parts = _split_endpoint(conn.source)
-            if len(src_parts) == 1 and src_parts[0] in input_port_names and conn.dx1 != 0:
-                dx1_px = conn.dx1 * self.SCALE
-                dst_parts = _split_endpoint(conn.destination)
-                if len(dst_parts) == 2:
-                    dst_inst = instance_map_tmp.get(dst_parts[0])
-                    if dst_inst:
-                        dist_to_dest = dst_inst.render_x - inst_min_x
-                        if dx1_px <= dist_to_dest * 0.5:
-                            max_turn_offset = max(max_turn_offset, dx1_px)
-
-        sidebar_padding_left = 20
-        sidebar_gap_left = max_turn_offset + sidebar_padding_left
-        input_sidebar_right = inst_min_x - sidebar_gap_left
-
-        # Check if any connection turn points from the sidebar would overshoot
-        # past their destination FB.  This happens when the leftmost FB has
-        # large dx1 values — the turn point lands inside or past the FB.
-        # In that case, shift all instances right to create room (like 4diac IDE).
-        max_overshoot = 0.0
-        for conn in model.connections:
-            src_parts = _split_endpoint(conn.source)
-            if len(src_parts) == 1 and src_parts[0] in input_port_names and conn.dx1 != 0:
-                dx1_px = conn.dx1 * self.SCALE
-                dst_parts = _split_endpoint(conn.destination)
-                if len(dst_parts) == 2:
-                    dst_inst = instance_map_tmp.get(dst_parts[0])
-                    if dst_inst:
-                        turn_x = input_sidebar_right + dx1_px
-                        overshoot = turn_x - dst_inst.render_x
-                        if overshoot > 0:
-                            max_overshoot = max(max_overshoot, overshoot)
-
-        if max_overshoot > 0:
-            # Add padding so the turn point is clearly left of the FB
-            shift = max_overshoot + 91
-            for inst in model.instances:
-                inst.render_x += shift
-                # Update port positions
-                for pname in inst.port_positions:
-                    px, py = inst.port_positions[pname]
-                    inst.port_positions[pname] = (px + shift, py)
-            inst_min_x += shift
-            inst_max_x += shift
-            model.canvas_origin_x += shift
-
-        input_sidebar_left = input_sidebar_right - input_sidebar_w
-
-        # --- Output (right) sidebar positioning ---
-        # Find the maximum turn-point offset (measured rightward from inst_max_x)
-        # for FB→interface connections.  Only consider turn points that fall
-        # between the source FB and a reasonable sidebar position (i.e. the turn
-        # point doesn't route far back into the network to the left).
-        max_right_turn_offset = 0.0
-        for conn in model.connections:
-            dst_parts = _split_endpoint(conn.destination)
-            if len(dst_parts) == 1 and dst_parts[0] in output_port_names and conn.dx1 != 0:
-                src_parts = _split_endpoint(conn.source)
-                if len(src_parts) == 2:
-                    src_inst = instance_map_tmp.get(src_parts[0])
-                    if src_inst:
-                        port_name = src_parts[1]
-                        if port_name in src_inst.port_positions:
-                            src_x = src_inst.port_positions[port_name][0]
-                            dx1_px = conn.dx1 * self.SCALE
-                            turn_x = src_x + dx1_px
-                            offset_from_right = turn_x - inst_max_x
-                            if offset_from_right > 0:
-                                max_right_turn_offset = max(max_right_turn_offset, offset_from_right)
-
-        sidebar_padding_right = 20
-        sidebar_gap_right = max_right_turn_offset + sidebar_padding_right
-        output_sidebar_left = inst_max_x + sidebar_gap_right
+            source = _split_endpoint(conn.source)
+            if len(source) == 2 and source[0] in blocks and conn.dx1 > 0:
+                at = blocks[source[0]].port_positions.get(source[1])
+                if at:
+                    right = max(right, at[0] + conn.dx1 * self.SCALE)
+        used = right + 20 + output_sidebar_w - input_sidebar_left
+        output_sidebar_left = input_sidebar_left + max(int(used // base) + 1, 3) * base - output_sidebar_w
         output_sidebar_right = output_sidebar_left + output_sidebar_w
 
         # Sidebar vertical extent: starts above the topmost instance area
@@ -1576,6 +1607,9 @@ class NetworkLayoutEngine:
         for inst in model.instances:
             all_x.extend(self._instance_x_extent(inst))
             all_y.extend([inst.render_y - label_above, inst.render_y + inst.block_height])
+        for g in model.groups:
+            all_x.extend([g.render_x, g.render_x + g.render_width])
+            all_y.extend([g.render_y, g.render_y + g.render_height])
 
         if model.input_sidebar_rect:
             sx, sy, sw, sh = model.input_sidebar_rect
@@ -1625,13 +1659,15 @@ class NetworkLayoutEngine:
 
         if network_w < MIN_NETWORK_WIDTH:
             extra = MIN_NETWORK_WIDTH - network_w
-            shift_x = extra / 2
+            shift_x = 0 if model.interface_ports else extra / 2  # the bars have their place
             # Center FB instances within the expanded network area
             for inst in model.instances:
                 inst.render_x += shift_x
                 for pname in inst.port_positions:
                     px, py = inst.port_positions[pname]
                     inst.port_positions[pname] = (px + shift_x, py)
+            for group in model.groups:
+                group.render_x += shift_x
             model.canvas_origin_x += shift_x
             # Expand content_right to accommodate the wider network area + output sidebar
             content_right = content_left + input_sw + MIN_NETWORK_WIDTH + output_sw
@@ -1653,6 +1689,25 @@ class NetworkLayoutEngine:
         # Header rectangle is at the top, full width
         header_x = border_x
         header_y = content_top - border_pad_v - HEADER_HEIGHT
+        area_bottom = content_bottom + border_pad_v
+        # 4diac IDE starts the area of a type at a multiple of 200 px (243 px here, where a
+        # line has 17 px instead of 14) and ends it at one, so the interface ports have a fixed height relative to the blocks. A
+        # block can therefore be placed such that its lines run straight to the ports.
+        # From the header separator to the first interface port: level with the first port of
+        # a block at y = 255, as in 4diac IDE.
+        PORT_TOP_PAD = 43.85
+        elements_y = [(i.render_y - self.INSTANCE_LABEL_HEIGHT, i.render_y + i.block_height)
+                      for i in model.instances]
+        elements_y += [(g.render_y, g.render_y + g.render_height) for g in model.groups]
+        if model.interface_ports and elements_y and model.root_type not in self.SYSTEM_VIEWS:
+            base = 243
+            top = min(t for t, _ in elements_y) - model.canvas_origin_y - HEADER_HEIGHT
+            bottom = max(b for _, b in elements_y) - model.canvas_origin_y
+            start = (int(top / base) - 1) * base if top < 0 else 0
+            rows = max(sum(p.direction == d for p in model.interface_ports) for d in ("input", "output"))
+            used = max(bottom - start, HEADER_HEIGHT + PORT_TOP_PAD + rows * 17)
+            header_y = model.canvas_origin_y + start
+            area_bottom = header_y + max(int(used // base) + 1, 3) * base
         header_w = border_w
         header_h = HEADER_HEIGHT
 
@@ -1660,7 +1715,7 @@ class NetworkLayoutEngine:
 
         # Outer border encompasses header + content
         border_y = header_y
-        border_h = (content_bottom + border_pad_v) - header_y
+        border_h = area_bottom - header_y
 
         model.outer_border_rect = (border_x, border_y, border_w, border_h)
 
@@ -1677,7 +1732,7 @@ class NetworkLayoutEngine:
         # Reposition interface port labels relative to header_bottom so they
         # stay near the top of the sidebar regardless of border_pad_v.
         sidebar_row_h = 17
-        label_top_pad = 35  # gap from header separator to first label
+        label_top_pad = PORT_TOP_PAD
         inputs = [p for p in model.interface_ports if p.direction == "input"]
         outputs = [p for p in model.interface_ports if p.direction == "output"]
         for i, port in enumerate(inputs):
@@ -1694,13 +1749,10 @@ class NetworkLayoutEngine:
         name_overhang = (inst.figure_width - inst.block_width) / 2
         left = inst.render_x - name_overhang
         right = inst.render_x + inst.block_width + name_overhang
-        input_names = {p.name for p in inst.event_inputs + inst.data_inputs}
-        for param_name, param_value in inst.parameters.items():
-            if param_name.startswith("__") or param_name not in input_names or not param_value:
-                continue
-            display_value = _truncate_label(param_value, self.settings.max_value_label_size)
+        for _, value, is_default in _input_values(inst):
+            display_value = _truncate_label(value, self.settings.max_value_label_size)
             # Matches _render_parameter_labels: text-anchor="end" at x=-3
-            left = min(left, inst.render_x - 3 - self._measure_text(display_value))
+            left = min(left, inst.render_x - 3 - self._measure_text(display_value, is_default))
         return left, right
 
     def fit_header_text(self, model: NetworkModel):
@@ -1734,6 +1786,11 @@ class NetworkLayoutEngine:
                 xs.append(px)
                 ys.append(py)
 
+        for link in model.links:
+            for px, py in link_curve(instance_map[link["source"]], instance_map[link["target"]], model.instances)[1]:
+                xs.extend((px - LINK_WIDTH / 2, px + LINK_WIDTH / 2))
+                ys.extend((py - LINK_WIDTH / 2, py + LINK_WIDTH / 2))
+
         if system_view:
             for inst in model.instances:
                 xs.extend(self._instance_x_extent(inst))
@@ -1741,6 +1798,9 @@ class NetworkLayoutEngine:
                     if name in inst.port_positions:
                         px, _ = inst.port_positions[name]
                         xs.append(px - 20 if px == inst.render_x else px + 17)
+        for g in model.groups:
+            xs.extend((g.render_x, g.render_x + g.render_width))
+            ys.extend((g.render_y, g.render_y + g.render_height))
         if not ys:
             ys = [inst.render_y for inst in model.instances]
 
@@ -1793,6 +1853,70 @@ class NetworkLayoutEngine:
             return 0, 0, 100, 100
 
         return min(all_x), min(all_y), max(all_x), max(all_y)
+
+
+# ===========================================================================
+# Links
+# ===========================================================================
+
+# Data can flow between two blocks without a connection, by an address or a name. A band shows that: wide, pale and
+# behind everything else, so that nobody takes it for a connection. Dashed lines are none either: in the 4diac IDE
+# they are connections that cannot be fulfilled.
+LINK_WIDTH = 12
+LINK_ARROW = 16
+LINK_COLOR = "#5B8DEF"
+LINK_STEPS = 40
+
+
+def link_curve(source: FBInstance, target: FBInstance, blocks: Sequence[FBInstance] = ()
+               ) -> Tuple[str, List[Tuple[float, float]], Tuple[float, float], float]:
+    """Return the course of a band: path data, points along it, its end and the tip of the arrow.
+
+    Both ends are in the notches beside the type name: no pin, no parameter and no connection is there.
+    Like a wire in Grasshopper it leaves and arrives level and swings between. To the right that is one Bezier curve.
+    With the target below or behind, one curve would have kinks: there it is two halves. They meet halfway or, if blocks
+    are in the way there, at another height: a band that is level with the notches of a block would seem to end in it.
+    """
+    y1, y2 = (i.render_y + (i.name_section_top + i.name_section_bottom) / 2 for i in (source, target))
+    x1 = source.render_x + source.block_width - 9
+    tip = target.render_x + 7
+    x2 = tip - LINK_ARROW
+    dx, down, dy = x2 - x1, -1 if y2 < y1 else 1, abs(y2 - y1)
+    back = max(0, -dx)
+
+    def halves(share: float, handles, angle: float) -> list:
+        """share: part of the height that the first half takes; handles: at the end and in the middle of a half."""
+        mx, my, cos, sin = (x1 + x2) / 2, y1 + (y2 - y1) * share, math.cos(angle), down * math.sin(angle)
+        (outer1, inner1), (outer2, inner2) = handles(share * dy), handles((1 - share) * dy)
+        return [[(x1, y1), (x1 + outer1, y1), (mx - inner1 * cos, my - inner1 * sin), (mx, my)],
+                [(mx, my), (mx + inner2 * cos, my + inner2 * sin), (x2 - outer2, y2), (x2, y2)]]
+
+    def points_of(curves: list) -> list:
+        steps = LINK_STEPS // len(curves)
+        return [(x1, y1)] + [curve_point(curve, n / steps) for curve in curves for n in range(1, steps + 1)]
+
+    others = [b for b in blocks if b is not source and b is not target]
+
+    def hits(curves: list) -> int:
+        return sum(any(b.render_x < x < b.render_x + b.block_width and b.render_y - 20 < y < b.render_y + b.block_height + 6
+                       for b in others) for x, y in points_of(curves))
+
+    if dx >= max(100, dy / 4):
+        bend = math.hypot(dx, dy) / 2
+        curves = [[(x1, y1), (x1 + bend, y1), (x2 - bend, y2), (x2, y2)]]
+    elif dy < 240 + 0.4 * back:
+        # Nearly level: a loop on each side, steep in the middle. The numbers give wide bends at all distances.
+        curves = halves(0.5, lambda _: (395 + 0.07 * back, 460 + 1.04 * back), 1.63)
+    else:
+        curves = min((halves(share, lambda height: (height * 2 / 3, height * 2 / 3 + 0.45 * back), math.pi)
+                      for share in (0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65)), key=hits)
+    path = f"M {x1:.1f},{y1:.1f}" + "".join(" C " + " ".join(f"{x:.1f},{y:.1f}" for x, y in c[1:]) for c in curves)
+    return path, points_of(curves), (x2, y2), tip
+
+
+def curve_point(points: List[Tuple[float, float]], t: float) -> Tuple[float, float]:
+    weights = [(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t ** 2 * (1 - t), t ** 3]
+    return tuple(sum(w * p[axis] for w, p in zip(weights, points)) for axis in (0, 1))
 
 
 # ===========================================================================
@@ -2270,6 +2394,10 @@ class NetworkSVGRenderer:
 
         # Get diagram bounds
         min_x, min_y, max_x, max_y = layout.get_diagram_bounds(model)
+        # The values of the instance stand left of the frame.
+        values = model.interface_values if model.input_sidebar_rect else []
+        min_x = min([min_x] + [model.input_sidebar_rect[0] - 3 - self._measure_text(
+            _truncate_label(value, self.settings.max_value_label_size)) for _, value, _ in values])
         padding = 7
         vb_x = min_x - padding
         vb_y = min_y - padding
@@ -2400,6 +2528,12 @@ class NetworkSVGRenderer:
                 conn._iface_index = right_idx
                 right_idx += 1
 
+        if model.groups:
+            parts.append(self._render_groups(model))
+
+        if model.links:
+            parts.append(self._render_links(model, instance_map))
+
         # Render connections first (behind blocks)
         router = ConnectionRouter()
         parts.append('  <g id="connections">')
@@ -2408,20 +2542,31 @@ class NetworkSVGRenderer:
             if waypoints:
                 color = self._get_connection_color(conn, model, instance_map)
                 double = self._is_double_line_connection(conn, model, instance_map)
+                attributes, title = _ends_of(conn.source, conn.destination)
+                parts.append(f'    <g {attributes}>{title}')
                 parts.append(self._render_connection(waypoints, color, double_line=double))
+                parts.append('    </g>')
         parts.append('  </g>')
 
         # Render interface ports
         parts.append('  <g id="interface_ports">')
         for ip in model.interface_ports:
-            parts.append(self._render_interface_port(ip, model))
+            parts.append(self._port_group(ip, self._render_interface_port(ip, model)))
         parts.append('  </g>')
+        if values:
+            parts.append('  <g id="interface_values">')
+            for name, value, is_default in values:
+                parts.append(self._render_value(value, is_default, model.input_sidebar_rect[0] - 3, interface_map[name].render_y))
+            parts.append('  </g>')
 
         # Render FB instance blocks (on top of connections)
         parts.append('  <g id="instances">')
         for inst in model.instances:
             parts.append(self._render_instance(inst))
         parts.append('  </g>')
+
+        if any(link.get("label") for link in model.links):
+            parts.append(self._render_link_labels(model, layout, instance_map))
 
         if model.extra_svg:
             parts.append(model.extra_svg)
@@ -2451,6 +2596,82 @@ class NetworkSVGRenderer:
      viewBox="{vb_x:.1f} {vb_y:.1f} {vb_w:.1f} {vb_h:.1f}"
      width="{vb_w:.0f}" height="{vb_h:.0f}">{self.FONT_FACE_STYLE}{shadow_defs}'''
 
+    # ----- Groups -----
+
+    def _render_groups(self, model: NetworkModel) -> str:
+        """Like GroupFigure of the 4diac IDE: a tab with the name on top of the area, below it the comment over a line.
+
+        The measures are those of the figure at the line height of the canvas, 15 pixels.
+        """
+        r = 3
+        filter_attr = ' filter="url(#dropShadow)"' if self.show_shadow else ''
+        parts = ['  <g id="groups">']
+        for group in model.groups:
+            lines = _comment_lines(group.comment)
+            w, h = max(group.render_width - 5, 2 * r), max(group.render_height - 7, 20)
+            tab = min(group.name_width, w)
+            # A tab nearly as wide as the area has no room for the corner beside it.
+            shoulder = (f"L {tab:.1f} 13" if tab > w - r else
+                        f"L {tab:.1f} 12 L {w - r:.1f} 12 A {r} {r} 0 0 1 {w:.1f} {12 + r}")
+            outline = (f"M {r} 0 L {tab - r:.1f} 0 A {r} {r} 0 0 1 {tab:.1f} {r} {shoulder}"
+                       f" L {w:.1f} {h - r:.1f} A {r} {r} 0 0 1 {w - r:.1f} {h:.1f}"
+                       f" L {r} {h:.1f} A {r} {r} 0 0 1 0 {h - r:.1f} L 0 {r} A {r} {r} 0 0 1 {r} 0 Z")
+
+            def text(content: str, y: float, weight: str) -> str:
+                return (f'      <text x="5" y="{y:.1f}" font-family="{self.FONT_FAMILY}"'
+                        f' font-size="{self.FONT_SIZE}"{weight} fill="#000000">{_xml_escape(content)}</text>')
+
+            line_y = 12 + 7.5 + 15 * max(len(lines), 1)
+            parts.append(f'    <g id="group_{_xml_escape(group.name)}"'
+                         f' transform="translate({group.render_x + 2:.1f}, {group.render_y + 2:.1f})">')
+            parts.append(f'      <path d="{outline}" fill="#FFFFFF" stroke="{self.BLOCK_STROKE_COLOR}" stroke-width="1"{filter_attr}/>')
+            parts.append(text(group.name, 10.5, ' font-weight="bold"'))
+            for n, line in enumerate(lines):
+                parts.append(text(line, 12 + 7.5 + 15 * n + 11, ""))
+            parts.append(f'      <line x1="5" y1="{line_y:.1f}" x2="{w - 5:.1f}" y2="{line_y:.1f}" stroke="#333333" stroke-width="1"/>')
+            parts.append('    </g>')
+        parts.append('  </g>')
+        return "\n".join(parts)
+
+    # ----- Links -----
+
+    def _render_links(self, model: NetworkModel, instance_map: dict) -> str:
+        """The colors come from the caller and are the same in every theme."""
+        parts = ['  <g id="links">']
+        for link in model.links:
+            path, _, (x, y), tip = link_curve(instance_map[link["source"]], instance_map[link["target"]], model.instances)
+            color = _xml_escape(link.get("color") or LINK_COLOR)
+            attributes, title = _ends_of(link["source"], link["target"], link.get("label") or "")
+            parts.append(f'    <g {attributes}>{title}')
+            parts.append(f'    <path d="{path}" fill="none" stroke="{color}" stroke-width="{LINK_WIDTH}" stroke-opacity="0.3" data-theme="fixed"/>')
+            parts.append(f'    <polygon points="{x:.1f},{y - 8:.1f} {tip:.1f},{y:.1f} {x:.1f},{y + 8:.1f}" fill="{color}" fill-opacity="0.6" data-theme="fixed"/>')
+            parts.append('    </g>')
+        parts.append('  </g>')
+        return "\n".join(parts)
+
+    def _render_link_labels(self, model: NetworkModel, layout: NetworkLayoutEngine, instance_map: dict) -> str:
+        """On top, each at the first place along its band that is free of blocks and other labels."""
+        taken = []
+        for inst in model.instances:
+            left, right = layout._instance_x_extent(inst)
+            taken.append((left, inst.render_y - layout.INSTANCE_LABEL_HEIGHT, right, inst.render_y + inst.block_height))
+        parts = ['  <g id="link_labels">']
+        for link in model.links:
+            if not link.get("label"):
+                continue
+            _, points, _, _ = link_curve(instance_map[link["source"]], instance_map[link["target"]], model.instances)
+            half = self._measure_text(link["label"]) / 2 + 3
+            boxes = [(x - half, y - 9, x + half, y + 9)
+                     for x, y in (points[round(t * LINK_STEPS)] for t in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8))]
+            box = next((b for b in boxes if not any(b[0] < o[2] and b[2] > o[0] and b[1] < o[3] and b[3] > o[1]
+                                                    for o in taken)), boxes[0])
+            taken.append(box)
+            x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2 + self.FONT_SIZE * 0.35
+            attributes, _ = _ends_of(link["source"], link["target"])
+            parts.append(f'    <text {attributes} x="{x:.1f}" y="{y:.1f}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}" fill="#333333" stroke="white" stroke-width="4" paint-order="stroke" text-anchor="middle">{_xml_escape(link["label"])}</text>')
+        parts.append('  </g>')
+        return "\n".join(parts)
+
     # ----- Instance Block Rendering -----
 
     def _render_instance(self, inst: FBInstance) -> str:
@@ -2459,8 +2680,8 @@ class NetworkSVGRenderer:
         x = inst.render_x
         y = inst.render_y
 
-        element_id = inst.name.replace("/", ".")
-        parts.append(f'    <g id="fb_{element_id}" transform="translate({x:.1f}, {y:.1f})">')
+        element_id = _xml_escape(inst.name.replace("/", "."))
+        parts.append(f'    <g id="fb_{element_id}" data-type="{_xml_escape(inst.type_name)}" transform="translate({x:.1f}, {y:.1f})">')
 
         # Block outline
         parts.append(self._render_block_outline(inst))
@@ -2541,8 +2762,8 @@ class NetworkSVGRenderer:
         w = inst.block_width
 
         # Short type name (after last ::), truncated per settings
-        short_type = inst.type_name.split("::")[-1] if "::" in inst.type_name else inst.type_name
-        short_type = _truncate_label(short_type, self.settings.max_type_label_size)
+        local_type = inst.type_name.split("::")[-1]
+        short_type = _truncate_label(local_type, self.settings.max_type_label_size)
 
         # FB type icon letter
         if inst.fb_type == "Adapter":
@@ -2637,7 +2858,7 @@ class NetworkSVGRenderer:
             fill="#87CEEB" stroke="#1565C0" stroke-width="1"/>{icon_content}
       <text x="{text_x}" y="{center_y + 4}"
             font-family="{self.FONT_FAMILY_ITALIC}" font-size="{self.FONT_SIZE}"
-            fill="#000000">{short_type}</text>'''
+            fill="#000000">{_short_text(local_type, self.settings.max_type_label_size, inst.type_name)}</text>'''
 
     @staticmethod
     def _mini_fb_path(x: float, y: float, w: float, h: float) -> str:
@@ -2676,7 +2897,7 @@ class NetworkSVGRenderer:
         return f'''      <!-- Instance Name -->
       <text x="{label_x}" y="{label_y}"
             font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-            fill="#000000" text-anchor="middle">{inst.label}</text>'''
+            fill="#000000" text-anchor="middle">{_xml_escape(inst.label)}</text>'''
 
     def _render_mapping_bar(self, inst: FBInstance) -> str:
         """Bar in the device color along the bottom edge of a mapped block."""
@@ -2715,13 +2936,13 @@ class NetworkSVGRenderer:
         # Event inputs (left side) – centered in each row
         y = 2 + self.PORT_ROW_HEIGHT / 2  # 2px top padding
         for port in inst.event_inputs:
-            parts.append(self._render_port_left(port, y, self.EVENT_PORT_COLOR, is_event=True))
+            parts.append(self._port_group(port, self._render_port_left(port, y, self.EVENT_PORT_COLOR, is_event=True)))
             y += self.PORT_ROW_HEIGHT
 
         # Event outputs (right side)
         y = 2 + self.PORT_ROW_HEIGHT / 2  # 2px top padding
         for port in inst.event_outputs:
-            parts.append(self._render_port_right(port, y, inst.block_width, self.EVENT_PORT_COLOR, is_event=True))
+            parts.append(self._port_group(port, self._render_port_right(port, y, inst.block_width, self.EVENT_PORT_COLOR, is_event=True)))
             y += self.PORT_ROW_HEIGHT
 
         return "\n".join(parts)
@@ -2734,21 +2955,22 @@ class NetworkSVGRenderer:
         y = base_y + 1 + self.PORT_ROW_HEIGHT / 2  # 1px top padding
         for port in inst.data_inputs:
             color = self._get_port_color(port.port_type)
-            parts.append(self._render_port_left(port, y, color))
+            parts.append(self._port_group(port, self._render_port_left(port, y, color)))
             y += self.PORT_ROW_HEIGHT
 
         # Data outputs (right side)
         y = base_y + 1 + self.PORT_ROW_HEIGHT / 2  # 1px top padding
         for port in inst.data_outputs:
             color = self._get_port_color(port.port_type)
-            parts.append(self._render_port_right(port, y, inst.block_width, color))
+            parts.append(self._port_group(port, self._render_port_right(port, y, inst.block_width, color)))
             y += self.PORT_ROW_HEIGHT
 
         return "\n".join(parts)
 
     def _render_parameter_labels(self, inst: FBInstance) -> str:
-        """Render literal/constant value labels on input ports that have parameters."""
-        if not inst.parameters:
+        """Render the values on input ports: set ones upright, defaults gray and italic like in the 4diac IDE."""
+        values = _input_values(inst)
+        if not values:
             return ""
 
         parts = []
@@ -2766,22 +2988,16 @@ class NetworkSVGRenderer:
             port_y_map[port.name] = y
             y += self.PORT_ROW_HEIGHT
 
-        for param_name, param_value in inst.parameters.items():
-            if param_name.startswith("__") or not param_value:
-                continue  # skip internal keys and empty values
-            if param_name not in port_y_map:
-                continue  # parameter port not found
-            py = port_y_map[param_name]
-            display_value = _truncate_label(param_value, self.settings.max_value_label_size)
-            display_value = _xml_escape(display_value)
-            text_x = -3
-            text_y = py + self.FONT_SIZE * 0.35
-            parts.append(
-                f'      <text x="{text_x}" y="{text_y:.1f}"'
-                f' font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"'
-                f' fill="#000000" text-anchor="end">{display_value}</text>')
+        for name, value, is_default in values:
+            parts.append(self._render_value(value, is_default, -3, port_y_map[name]))
 
         return "\n".join(parts)
+
+    def _render_value(self, value: str, is_default: bool, x: float, y: float) -> str:
+        return (f'      <text x="{x}" y="{y + self.FONT_SIZE * 0.35:.1f}"'
+                f' font-family="{self.FONT_FAMILY_ITALIC if is_default else self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"'
+                f' fill="{DEFAULT_VALUE_COLOR if is_default else "#000000"}"'
+                f' text-anchor="end">{_short_text(value, self.settings.max_value_label_size)}</text>')
 
     def _render_adapter_ports(self, inst: FBInstance) -> str:
         if not inst.sockets and not inst.plugs:
@@ -2793,16 +3009,20 @@ class NetworkSVGRenderer:
         # Sockets (left)
         y = base_y + self.PORT_ROW_HEIGHT / 2
         for port in inst.sockets:
-            parts.append(self._render_socket_port(port, y))
+            parts.append(self._port_group(port, self._render_socket_port(port, y)))
             y += self.PORT_ROW_HEIGHT
 
         # Plugs (right)
         y = base_y + self.PORT_ROW_HEIGHT / 2
         for port in inst.plugs:
-            parts.append(self._render_plug_port(port, y, inst.block_width))
+            parts.append(self._port_group(port, self._render_plug_port(port, y, inst.block_width)))
             y += self.PORT_ROW_HEIGHT
 
         return "\n".join(parts)
+
+    @staticmethod
+    def _port_group(port: Port, drawn: str) -> str:
+        return f'      <g data-port="{_xml_escape(port.name)}">\n{drawn}\n      </g>'
 
     def _render_port_left(self, port: Port, y: float, color: str, is_event: bool = False) -> str:
         tw = self.TRIANGLE_WIDTH
@@ -2815,7 +3035,7 @@ class NetworkSVGRenderer:
         text_x = tri_x + tw + 1
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
+        display_name = _short_text(port.name, self.settings.max_pin_label_size)
         return f'''      <polygon points="{tri_points}" fill="{color}"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000">{display_name}</text>'''
@@ -2831,7 +3051,7 @@ class NetworkSVGRenderer:
         text_x = tri_x - 1
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
+        display_name = _short_text(port.name, self.settings.max_pin_label_size)
         return f'''      <polygon points="{tri_points}" fill="{color}"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000" text-anchor="end">{display_name}</text>'''
@@ -2865,7 +3085,7 @@ class NetworkSVGRenderer:
         text_x = rect_x + rect_w + 3
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
+        display_name = _short_text(port.name, self.settings.max_pin_label_size)
         return f'''      <path d="{path_d}" fill="none" stroke="{self.ADAPTER_PORT_COLOR}" stroke-width="1"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000">{display_name}</text>'''
@@ -2899,7 +3119,7 @@ class NetworkSVGRenderer:
         text_x = rect_x - 3
         text_y = y + self.FONT_SIZE * 0.35
 
-        display_name = _xml_escape(_truncate_label(port.name, self.settings.max_pin_label_size))
+        display_name = _short_text(port.name, self.settings.max_pin_label_size)
         return f'''      <path d="{path_d}" fill="{self.ADAPTER_PORT_COLOR}"/>
       <text x="{text_x}" y="{text_y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
             fill="#000000" text-anchor="end">{display_name}</text>'''
@@ -3004,7 +3224,7 @@ class NetworkSVGRenderer:
 
         tw = self.TRIANGLE_WIDTH
         th = self.TRIANGLE_HEIGHT
-        display_name = _xml_escape(_truncate_label(ip.name, self.settings.max_interface_bar_size))
+        display_name = _short_text(ip.name, self.settings.max_interface_bar_size)
         text_y = y + self.FONT_SIZE * 0.35  # vertically center text with symbol
 
         # Adapter ports use socket/plug symbols
@@ -3141,7 +3361,8 @@ def convert_network_to_svg(xml_source, output_path: str = None,
                            show_grid: bool = False,
                            settings: BlockSizeSettings = None,
                            embed_font: bool = False,
-                           theme: str = "light") -> str:
+                           theme: str = "light",
+                           instance: dict = None) -> str:
     """Convert an IEC 61499 network XML to SVG.
 
     Args:
@@ -3152,6 +3373,7 @@ def convert_network_to_svg(xml_source, output_path: str = None,
         settings: Block size settings (default: load from block_size_settings.ini)
         embed_font: Write the bundled TGL fonts into the SVG
         theme: "light", "dark" or "auto" (follows the viewer)
+        instance: Shows the type as the inside of one instance, with its values: see _interface_values
 
     Returns:
         SVG string
@@ -3162,6 +3384,8 @@ def convert_network_to_svg(xml_source, output_path: str = None,
     # Parse
     parser = NetworkParser()
     model = parser.parse(xml_source)
+    if instance is not None:
+        model.interface_values = _interface_values(model, instance)
 
     # Resolve types
     if isinstance(type_lib, list):

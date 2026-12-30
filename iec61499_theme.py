@@ -17,7 +17,7 @@ DARK = {
     "white": PAGE, "rect:#FFFFFF": PAGE, "path:#FFFFFF": "#262E38", "text:#FFFFFF": "#F0F5FF",
     "#000000": TEXT, "#333333": TEXT, "#666666": "#9AA5B1",
     "rect:#000000": "#829182", "line:#000000": "#647364",  # WITH boxes and lines
-    "#A0A0A0": "#8C959F", "#EEF5FF": "#2D4155", "#C0C0C0": "#454A52",
+    "#A0A0A0": "#8C959F", "#808080": "#8C959F", "#EEF5FF": "#2D4155", "#C0C0C0": "#454A52",
     "#4A6FA5": "#88A8E4",  # chain icon
     # Ports and connections: hues of the IDE, all about equally light and muted
     "#63B31F": "#89A362", "#A3B08F": "#929E7C", "#82A3A9": "#7F9FA4", "#18519E": "#5B7AB3",

@@ -28,9 +28,10 @@ class LabelChecks:
                 shown = [t.text for t in element(svg, "fb_Add").iter(SVG + "text") if float(t.get("x")) < 0]
                 self.assertEqual(shown, [value])
 
-    def test_empty_parameter_value_has_no_label(self):
+    def test_empty_parameter_value_shows_the_default(self):
         svg = self.network(read("lib/Composite.fbt").replace('Name="IN2" Value="5"', 'Name="IN2" Value=""'))
-        self.assertFalse([t.text for t in element(svg, "fb_Add").iter(SVG + "text") if float(t.get("x")) < 0])
+        self.assertEqual([(t.text, t.get("fill")) for t in element(svg, "fb_Add").iter(SVG + "text")
+                          if float(t.get("x")) < 0], [("0", "#808080")])
 
     def test_multi_line_comment(self):
         source = ET.fromstring(read("lib/Composite.fbt"))

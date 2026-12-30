@@ -53,11 +53,11 @@ def run_js(tool: str, xml: str, lib: Path = LIB, **options) -> dict:
 class PythonConverter:
     language = "py"
 
-    def network(self, xml: str) -> str:
+    def network(self, xml: str, **options) -> str:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "input.fbt"
             path.write_text(xml, encoding="utf-8")
-            return net.convert_network_to_svg(str(path), type_lib=[str(LIB)], settings=net.BlockSizeSettings())
+            return net.convert_network_to_svg(str(path), type_lib=[str(LIB)], settings=net.BlockSizeSettings(), **options)
 
     def system(self, xml: str, lib: Path = LIB, **options) -> dict:
         """Return {(view, name): svg}; warnings are kept in self.warnings."""
@@ -89,8 +89,8 @@ class JsConverter:
             raise ValueError(done["error"])
         return done["result"]
 
-    def network(self, xml: str) -> str:
-        return self._run("network", xml)
+    def network(self, xml: str, **options) -> str:
+        return self._run("network", xml, **options)
 
     def system(self, xml: str, lib: Path = LIB, **options) -> dict:
         return {(v["view"], v["name"]): v["svg"] for v in self._run("system", xml, lib, **options)}
@@ -111,8 +111,18 @@ def element(svg: str, element_id: str) -> ET.Element:
     return next(e for e in ET.fromstring(svg).iter() if e.get("id") == element_id)
 
 
+def titles(svg: str) -> dict:
+    """Shortened texts and what they stand for."""
+    found = {}
+    for e in ET.fromstring(svg).iter(SVG + "text"):
+        if e.find(SVG + "title") is not None:
+            found[e.text] = e.find(SVG + "title").text
+    return found
+
+
 def texts(svg: str) -> list:
-    return ["".join(e.itertext()) for e in ET.fromstring(svg).iter(SVG + "text")]
+    return ["".join(part for child in e.iter() if child.tag != SVG + "title" for part in ([child.text or ""] + [c.tail or "" for c in child]))
+            for e in ET.fromstring(svg).iter(SVG + "text")]
 
 
 def connection_lines(svg: str) -> list:
