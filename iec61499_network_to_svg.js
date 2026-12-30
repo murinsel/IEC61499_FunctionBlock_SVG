@@ -11,7 +11,7 @@
  *   const svg = convertNetworkToSvg(xmlString, options);
  */
 
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 
 // ===========================================================================
 // Block Size Settings (4diac IDE defaults)
