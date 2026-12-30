@@ -19,6 +19,7 @@ const DARK = {
     "#F7FCFF": "#262E38", "#FCFAF5": "#2B251E",  // blocks and subapps without a type
     "#000000": TEXT, "#333333": TEXT, "#666666": "#9AA5B1",
     "#8CA58C": "#829182", "#9BAA9B": "#647364", "#3C5A78": TEXT,  // WITH boxes and lines, type names
+    "rect:#000000": "#829182", "line:#000000": "#647364",  // WITH boxes and lines of the classic style
     "#A0A0A0": "#8C959F", "#808080": "#8C959F", "#EEF5FF": "#2D4155", "#C0C0C0": "#454A52",
     "#4A6FA5": "#88A8E4",  // chain icon
     // Ports and connections: hues of the IDE, all about equally light and muted

@@ -6,7 +6,7 @@ Converts IEC 61499 function block XML definitions (.fbt files) to SVG graphics
 in the style of 4diac IDE.
 """
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 import xml.etree.ElementTree as ET
 import argparse
@@ -15,7 +15,7 @@ import os
 import sys
 from pathlib import Path
 from dataclasses import dataclass, field
-from typing import Optional, Dict
+from typing import Dict, List, Optional, Tuple
 
 # Try to import Pillow for accurate text measurement
 try:
@@ -396,6 +396,8 @@ class IEC61499Parser:
 # Lines outside the block: every port up to the end of the side (as the 4diac IDE since 2026),
 # or only ports with a WITH box, up to their last box.
 PORT_LINES = ("full", "short")
+# Drawing style: "current" follows the 4diac IDE, "classic" is the look of version 1.6.0.
+STYLES = ("current", "classic")
 
 
 class SVGRenderer:
@@ -426,6 +428,8 @@ class SVGRenderer:
   </style>'''
 
     # Colors (from 4diac IDE plugin.xml)
+    COMMENT_GAP = 8                 # Between the columns of types and comments
+    LABEL_DASH = " \N{EN DASH} "    # Between type and comment in the classic style
     BLOCK_COLOR = "#F7FCFF"         # Block background (247,252,255)
     BLOCK_STROKE_COLOR = "#A0A0A0"  # Light gray for block outline
     TYPE_NAME_COLOR = "#3C5A78"     # Type name (60,90,120)
@@ -458,7 +462,14 @@ class SVGRenderer:
 
     def __init__(self, show_comments: bool = True, show_types: bool = True, show_shadow: bool = True,
                  font: Optional[str] = None, font_italic: Optional[str] = None,
-                 font_size: Optional[int] = None, port_lines: str = "full"):
+                 font_size: Optional[int] = None, port_lines: Optional[str] = None, style: str = "current"):
+        if style not in STYLES:
+            raise ValueError(f"Unknown style {style}")
+        self.classic = style == "classic"
+        if self.classic:
+            self.BLOCK_COLOR = "#FFFFFF"
+            self.TYPE_NAME_COLOR = "#000000"
+        port_lines = port_lines or ("short" if self.classic else "full")
         if port_lines not in PORT_LINES:
             raise ValueError(f"Unknown port_lines {port_lines}")
         self.port_lines = port_lines
@@ -737,29 +748,8 @@ class SVGRenderer:
         self.adapter_section_top = self.name_section_bottom + self.data_section_height
 
         # Calculate external label widths for margin calculation
-        # Left side labels: "Comment – Type" format
-        self.max_left_label_width = 0
-        for port in fb.event_inputs:
-            label_width = self._calculate_label_width(port, is_event=True, is_left=True)
-            self.max_left_label_width = max(self.max_left_label_width, label_width)
-        for port in fb.data_inputs:
-            label_width = self._calculate_label_width(port, is_event=False, is_left=True)
-            self.max_left_label_width = max(self.max_left_label_width, label_width)
-        for port in fb.sockets:
-            label_width = self._calculate_label_width(port, is_event=False, is_left=True, is_adapter=True)
-            self.max_left_label_width = max(self.max_left_label_width, label_width)
-
-        # Right side labels: "Type – Comment" format
-        self.max_right_label_width = 0
-        for port in fb.event_outputs:
-            label_width = self._calculate_label_width(port, is_event=True, is_left=False)
-            self.max_right_label_width = max(self.max_right_label_width, label_width)
-        for port in fb.data_outputs:
-            label_width = self._calculate_label_width(port, is_event=False, is_left=False)
-            self.max_right_label_width = max(self.max_right_label_width, label_width)
-        for port in fb.plugs:
-            label_width = self._calculate_label_width(port, is_event=False, is_left=False, is_adapter=True)
-            self.max_right_label_width = max(self.max_right_label_width, label_width)
+        self.max_left_label_width = self._label_width(fb.event_inputs, fb.data_inputs, fb.sockets)
+        self.max_right_label_width = self._label_width(fb.event_outputs, fb.data_outputs, fb.plugs)
 
         # Calculate connector space based on number of events with associations
         # This must match the calculation in _render_association_lines
@@ -793,28 +783,22 @@ class SVGRenderer:
             # Default: gap (5) + connector_width (10) + label_gap (10) = 25
             self.right_connector_space = gap + cw + label_gap
 
-    def _calculate_label_width(self, port: Port, is_event: bool, is_left: bool,
-                               is_adapter: bool = False) -> float:
-        """Calculate the width of an external label for a port."""
-        dash_width = self._measure_text(" \N{EN DASH} ")
+    def _side_labels(self, events: List[Port], data: List[Port], adapters: List[Port]) -> List[Tuple[str, str]]:
+        """Return the type and the comment to show for every port of a side, empty if hidden."""
+        types = ["Event"] * len(events) + [p.port_type for p in data] + [p.port_type.split("::")[-1] for p in adapters]
+        return [(type_name if self.show_types else "", (port.comment or "") if self.show_comments else "")
+                for type_name, port in zip(types, [*events, *data, *adapters])]
 
-        label_width = 0
-        if self.show_comments and port.comment:
-            label_width += self._measure_text(port.comment)
-        if self.show_types:
-            if label_width > 0:
-                label_width += dash_width
-            if is_event:
-                label_width += self._measure_text("Event", italic=True)
-            else:
-                # Only adapter ports (sockets/plugs) use the short type name after ::
-                if is_adapter:
-                    type_name = port.port_type.split("::")[-1] if "::" in port.port_type else port.port_type
-                else:
-                    type_name = port.port_type
-                label_width += self._measure_text(type_name, italic=True)
-
-        return label_width
+    def _label_width(self, *ports: List[Port]) -> float:
+        """Width of the labels of a side."""
+        labels = self._side_labels(*ports)
+        types = [self._measure_text(type_name, italic=True) if type_name else 0 for type_name, _ in labels]
+        comments = [self._measure_text(comment) if comment else 0 for _, comment in labels]
+        if self.classic:
+            dash = self._measure_text(self.LABEL_DASH)
+            return max((a + b + (dash if a and b else 0) for a, b in zip(types, comments)), default=0)
+        type_width, comment_width = max(types, default=0), max(comments, default=0)
+        return type_width + comment_width + (self.COMMENT_GAP if type_width and comment_width else 0)
 
     def _svg_header(self) -> str:
         # Calculate margins based on actual content
@@ -1308,129 +1292,48 @@ class SVGRenderer:
 
     def _render_external_labels(self, fb: FunctionBlock) -> str:
         """Render labels outside the block (comments and types).
+        Types and comments have a column each, in the classic style they are joined by a dash.
         Left side: right-aligned text ending before the leftmost connector.
         Right side: left-aligned text starting after the rightmost connector."""
-        parts = []
-        parts.append("\n    <!-- External Labels -->")
+        parts = ["\n    <!-- External Labels -->"]
 
-        # Calculate label positions based on connector positions
-        # Left side: text ends before leftmost connector (with gap)
-        left_label_x = self.leftmost_connector_x - 10
-        # Right side: text starts after rightmost connector (with gap)
-        right_label_x = self.rightmost_connector_x + 10
+        def text(x, y, anchor, content, italic=False):
+            font = (f'font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic"' if italic
+                    else f'font-family="{self.FONT_FAMILY}"')
+            parts.append(f'''
+    <text x="{x}" y="{y}" {font} font-size="{self.FONT_SIZE}"
+          fill="#000000"{anchor} dominant-baseline="middle">{content}</text>''')
 
-        w = self.block_width
+        def side(x, direction, ports, rows):
+            anchor = ' text-anchor="end"' if direction < 0 else ""
+            labels = self._side_labels(*ports)
+            type_width = max((self._measure_text(type_name, italic=True) for type_name, _ in labels if type_name), default=0)
+            comment_x = x + direction * (type_width + self.COMMENT_GAP) if type_width else x
+            ys = [y_of[port.name] + 1 for group, y_of in zip(ports, rows) for port in group]  # +1: baseline of TGL
+            for (type_name, comment), y in zip(labels, ys):
+                type_name, comment = _xml_escape(type_name), _xml_escape(comment)
+                if self.classic:
+                    if type_name:
+                        type_name = (f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic"'
+                                     f' dominant-baseline="middle">{type_name}</tspan>')
+                    content = [part for part in (type_name, comment)[::direction] if part]
+                    if content:
+                        text(x, y, anchor, self.LABEL_DASH.join(content))
+                    continue
+                if type_name:
+                    text(x, y, anchor, type_name, italic=True)
+                if comment:
+                    text(comment_x, y, anchor, comment)
 
-        # Event inputs - left side external labels (right-aligned, ending at left_label_x)
-        # Format: "Comment – Type" with Type in italic (using tspan)
-        for port in fb.event_inputs:
-            y = self.event_input_y[port.name] + 1  # Text baseline adjustment for TGL font
-            if self.show_types or (self.show_comments and port.comment):
-                label_parts = []
-                if self.show_comments and port.comment:
-                    label_parts.append(_xml_escape(port.comment))
-                if self.show_types:
-                    if label_parts:
-                        label_parts.append(" \N{EN DASH} ")
-                    # Type in italic using tspan
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">Event</tspan>')
-                label_text = "".join(label_parts)
-                parts.append(f'''
-    <text x="{left_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">{label_text}</text>''')
-
-        # Event outputs - right side external labels (left-aligned, starting at right_label_x)
-        # Format: "Type – Comment" with Type in italic (using tspan)
-        for port in fb.event_outputs:
-            y = self.event_output_y[port.name] + 1  # Text baseline adjustment for TGL font
-            if self.show_types or (self.show_comments and port.comment):
-                label_parts = []
-                if self.show_types:
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">Event</tspan>')
-                if self.show_comments and port.comment:
-                    if label_parts:
-                        label_parts.append(" \N{EN DASH} ")
-                    label_parts.append(_xml_escape(port.comment))
-                label_text = "".join(label_parts)
-                parts.append(f'''
-    <text x="{right_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">{label_text}</text>''')
-
-        # Data inputs - left side external labels (right-aligned, ending at left_label_x)
-        # Format: "Comment – Type" with Type in italic (using tspan)
-        for port in fb.data_inputs:
-            y = self.data_input_y[port.name] + 1  # Text baseline adjustment for TGL font
-            if self.show_types or (self.show_comments and port.comment):
-                label_parts = []
-                if self.show_comments and port.comment:
-                    label_parts.append(_xml_escape(port.comment))
-                if self.show_types:
-                    if label_parts:
-                        label_parts.append(" \N{EN DASH} ")
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{_xml_escape(port.port_type)}</tspan>')
-                label_text = "".join(label_parts)
-                parts.append(f'''
-    <text x="{left_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">{label_text}</text>''')
-
-        # Data outputs - right side external labels (left-aligned, starting at right_label_x)
-        # Format: "Type – Comment" with Type in italic (using tspan)
-        for port in fb.data_outputs:
-            y = self.data_output_y[port.name] + 1  # Text baseline adjustment for TGL font
-            if self.show_types or (self.show_comments and port.comment):
-                label_parts = []
-                if self.show_types:
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{_xml_escape(port.port_type)}</tspan>')
-                if self.show_comments and port.comment:
-                    if label_parts:
-                        label_parts.append(" \N{EN DASH} ")
-                    label_parts.append(_xml_escape(port.comment))
-                label_text = "".join(label_parts)
-                parts.append(f'''
-    <text x="{right_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">{label_text}</text>''')
-
-        # Sockets (input adapters) - left side external labels
-        # Format: "Comment – AdapterType" with AdapterType in italic
-        for port in fb.sockets:
-            y = self.socket_y[port.name] + 1  # Text baseline adjustment for TGL font
-            if self.show_types or (self.show_comments and port.comment):
-                label_parts = []
-                if self.show_comments and port.comment:
-                    label_parts.append(_xml_escape(port.comment))
-                if self.show_types:
-                    if label_parts:
-                        label_parts.append(" \N{EN DASH} ")
-                    # Use short adapter type name (last part after ::)
-                    short_type = port.port_type.split("::")[-1] if "::" in port.port_type else port.port_type
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{_xml_escape(short_type)}</tspan>')
-                label_text = "".join(label_parts)
-                parts.append(f'''
-    <text x="{left_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">{label_text}</text>''')
-
-        # Plugs (output adapters) - right side external labels
-        # Format: "AdapterType – Comment" with AdapterType in italic
-        for port in fb.plugs:
-            y = self.plug_y[port.name] + 1  # Text baseline adjustment for TGL font
-            if self.show_types or (self.show_comments and port.comment):
-                label_parts = []
-                if self.show_types:
-                    short_type = port.port_type.split("::")[-1] if "::" in port.port_type else port.port_type
-                    label_parts.append(f'<tspan font-family="{self.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">{_xml_escape(short_type)}</tspan>')
-                if self.show_comments and port.comment:
-                    if label_parts:
-                        label_parts.append(" \N{EN DASH} ")
-                    label_parts.append(_xml_escape(port.comment))
-                label_text = "".join(label_parts)
-                parts.append(f'''
-    <text x="{right_label_x}" y="{y}" font-family="{self.FONT_FAMILY}" font-size="{self.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">{label_text}</text>''')
-
+        side(self.leftmost_connector_x - 10, -1, (fb.event_inputs, fb.data_inputs, fb.sockets),
+             (self.event_input_y, self.data_input_y, self.socket_y))
+        side(self.rightmost_connector_x + 10, 1, (fb.event_outputs, fb.data_outputs, fb.plugs),
+             (self.event_output_y, self.data_output_y, self.plug_y))
         return "\n".join(parts)
 
     def _render_association_lines(self, fb: FunctionBlock) -> str:
-        """Render the port lines and the With associations as the 4diac IDE does.
+        """Render the port lines and the With associations as the 4diac IDE does,
+        in the classic style black, with the lines on top of the boxes.
 
         Every event with associations has a column of boxes joined by a vertical line; the first
         event is closest to the block. The boxes stand on top of the lines of their ports."""
@@ -1438,6 +1341,8 @@ class SVGRenderer:
         gap = 5  # between block edge and first box, and from the last box to the end of a line
         spacing = cw + 4  # between the columns of two events
         lines, columns, boxes = [], [], []
+        box_style = ('fill="#FFFFFF" stroke="#000000" stroke-width="1"' if self.classic
+                     else f'rx="3" fill="{self.WITH_BOX_COLOR}"')
 
         def line(x1, y1, x2, y2, color, width):
             return f'''
@@ -1453,12 +1358,12 @@ class SVGRenderer:
                 x = edge + direction * (far - cw / 2)
                 levels = [event_y[event.name]] + [data_y[v] for v in event.associated_vars if v in data_y]
                 if len(levels) > 1:
-                    columns.append(line(x, min(levels), x, max(levels), self.WITH_LINE_COLOR, 1))
+                    columns.append(line(x, min(levels), x, max(levels), "#000000" if self.classic else self.WITH_LINE_COLOR, 1))
                 for y in levels:
                     reach[y] = far + gap
                     boxes.append(f'''
-    <rect x="{x - cw / 2}" y="{y - ch / 2}" width="{cw}" height="{ch}" rx="3"
-          fill="{self.WITH_BOX_COLOR}"/>''')
+    <rect x="{x - cw / 2}" y="{y - ch / 2}" width="{cw}" height="{ch}"
+          {box_style}/>''')
             ports = [(event_y[p.name], self.EVENT_PORT_COLOR) for p in events]
             ports += [(data_y[p.name], self._get_port_color(p.port_type)) for p in data]
             ports += [(adapter_y[p.name], self.ADAPTER_PORT_COLOR) for p in adapters]
@@ -1467,7 +1372,9 @@ class SVGRenderer:
                 if length is None:
                     continue
                 end = edge + direction * length
-                if color == self.ADAPTER_PORT_COLOR:  # double line
+                if self.classic:
+                    lines.append(line(edge, y, end, y, "#000000", 1))
+                elif color == self.ADAPTER_PORT_COLOR:  # double line
                     lines.append(line(edge, y, end, y, color, 3))
                     lines.append(line(edge, y, end, y, self.ADAPTER_INNER_COLOR, 1))
                 else:
@@ -1478,7 +1385,8 @@ class SVGRenderer:
                                          fb.sockets, self.socket_y)
         self.rightmost_connector_x = side(self.block_width, 1, fb.event_outputs, self.event_output_y,
                                           fb.data_outputs, self.data_output_y, fb.plugs, self.plug_y)
-        return "\n".join(["\n    <!-- Port Lines and With Associations -->", *lines, *columns, *boxes])
+        layers = [*boxes, *columns, *lines] if self.classic else [*lines, *columns, *boxes]
+        return "\n".join(["\n    <!-- Port Lines and With Associations -->", *layers])
 
 
 def mirror_adapter(fb: FunctionBlock) -> FunctionBlock:
@@ -1518,11 +1426,12 @@ def convert_fbt_to_svg(input_path: str, output_path: Optional[str] = None,
                        font_italic: Optional[str] = None,
                        font_size: Optional[int] = None,
                        adapter_view: str = "plug", embed_font: bool = False,
-                       theme: str = "light", port_lines: str = "full") -> str:
+                       theme: str = "light", port_lines: Optional[str] = None,
+                  style: str = "current") -> str:
     parser = IEC61499Parser()
     renderer = SVGRenderer(show_comments=show_comments, show_types=show_types,
                            show_shadow=show_shadow, font=font,
-                           font_italic=font_italic, font_size=font_size, port_lines=port_lines)
+                           font_italic=font_italic, font_size=font_size, port_lines=port_lines, style=style)
 
     fb = parser.parse(input_path)
     if adapter_view == "socket" and fb.fb_type == "Adapter":
@@ -1548,7 +1457,8 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
                   font_italic: Optional[str] = None,
                   font_size: Optional[int] = None,
                   adapter_view: str = "plug", embed_font: bool = False,
-                  theme: str = "light", port_lines: str = "full") -> int:
+                  theme: str = "light", port_lines: Optional[str] = None,
+                  style: str = "current") -> int:
     input_path = Path(input_dir)
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
@@ -1577,7 +1487,7 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
                              show_shadow=show_shadow, font=font,
                              font_italic=font_italic, font_size=font_size,
                              adapter_view=adapter_view, embed_font=embed_font, theme=theme,
-                             port_lines=port_lines)
+                             port_lines=port_lines, style=style)
             count += 1
         except Exception as e:
             print(f"Error converting {fbt_file}: {e}", file=sys.stderr)
@@ -1615,9 +1525,11 @@ def main():
     parser.add_argument("--embed-font", action="store_true",
                         help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
                              "so that it looks right without installed fonts")
-    parser.add_argument("--port-lines", choices=PORT_LINES, default="full",
-                        help="full (default): a line for every port, all of a side equally long, "
-                             "like the 4diac IDE. short: only for ports with a WITH box, up to their last box")
+    parser.add_argument("--style", choices=STYLES, default="current",
+                        help="current (default): like the 4diac IDE. classic: the look of version 1.6.0")
+    parser.add_argument("--port-lines", choices=PORT_LINES,
+                        help="full (default): a line for every port, all of a side equally long. short (default of "
+                             "--style classic): only for ports with a WITH box, up to their last box")
     parser.add_argument("--adapter-view", choices=["plug", "socket"], default="plug",
                         help="Adapter types only: plug draws the declaration, socket "
                              "the mirrored interface with inputs and outputs swapped "
@@ -1637,7 +1549,7 @@ def main():
     font_opts = dict(font=args.font, font_italic=args.font_italic,
                      font_size=args.font_size, adapter_view=args.adapter_view,
                      embed_font=args.embed_font, theme=args.theme,
-                     port_lines=args.port_lines)
+                     port_lines=args.port_lines, style=args.style)
 
     if args.batch or input_path.is_dir():
         output_dir = args.output or str(input_path) + "_svg"

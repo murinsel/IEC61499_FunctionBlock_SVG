@@ -11,7 +11,7 @@
  *   const svg = convertFbtToSvg(xmlString, options);
  */
 
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 
 // Advance widths of the type icon letters in TGL 0-17, in em. The letters are
 // placed by their left edge because macOS shifts text-anchor="middle" by 1px.
@@ -269,6 +269,10 @@ class IEC61499Parser {
 // Lines outside the block: every port up to the end of the side (as the 4diac IDE since 2026),
 // or only ports with a WITH box, up to their last box.
 const PORT_LINES = ["full", "short"];
+// Drawing style: "current" follows the 4diac IDE, "classic" is the look of version 1.6.0.
+const STYLES = ["current", "classic"];
+const LABEL_DASH = " \u2013 ";  // between type and comment in the classic style
+const COMMENT_GAP = 8;  // between the columns of types and comments
 
 // SVG Renderer
 class SVGRenderer {
@@ -276,7 +280,10 @@ class SVGRenderer {
         this.showComments = options.showComments !== false;
         this.showTypes = options.showTypes !== false;
         this.showShadow = options.showShadow !== false;
-        this.portLines = options.portLines || "full";
+        const style = options.style || "current";
+        if (!STYLES.includes(style)) throw new Error(`Unknown style ${style}`);
+        this.classic = style === "classic";
+        this.portLines = options.portLines || (this.classic ? "short" : "full");
         if (!PORT_LINES.includes(this.portLines)) throw new Error(`Unknown portLines ${this.portLines}`);
 
         // Constants
@@ -331,7 +338,7 @@ class SVGRenderer {
         this._measureCanvas = null;
         this._measureContext = null;
         // Colors (from 4diac IDE plugin.xml)
-        this.BLOCK_COLOR = "#F7FCFF";  // Block background (247,252,255)
+        this.BLOCK_COLOR = this.classic ? "#FFFFFF" : "#F7FCFF";  // Block background (247,252,255)
         this.BLOCK_STROKE_COLOR = "#A0A0A0";
         this.EVENT_PORT_COLOR = "#63B31F";    // (99,179,31)
         this.BOOL_PORT_COLOR = "#A3B08F";     // (163,176,143)
@@ -342,7 +349,7 @@ class SVGRenderer {
         this.DATA_PORT_COLOR = "#3366FF";     // (51,102,255)
         this.ADAPTER_PORT_COLOR = "#845DAF";  // (132,93,175)
         this.ADAPTER_INNER_COLOR = "#DFD5EA";  // Inner line of adapter lines, as in the network converter
-        this.TYPE_NAME_COLOR = "#3C5A78";  // (60,90,120)
+        this.TYPE_NAME_COLOR = this.classic ? "#000000" : "#3C5A78";  // (60,90,120)
         this.WITH_LINE_COLOR = "#9BAA9B";  // (155,170,155)
         this.WITH_BOX_COLOR = "#8CA58C";  // (140,165,140)
 
@@ -541,33 +548,8 @@ class SVGRenderer {
         this.adapterSectionTop = this.nameSectionBottom + this.dataSectionHeight;
 
         // Calculate label widths
-        this.maxLeftLabelWidth = 0;
-        for (const port of fb.eventInputs) {
-            const labelWidth = this._calculateLabelWidth(port, true, true);
-            this.maxLeftLabelWidth = Math.max(this.maxLeftLabelWidth, labelWidth);
-        }
-        for (const port of fb.dataInputs) {
-            const labelWidth = this._calculateLabelWidth(port, false, true);
-            this.maxLeftLabelWidth = Math.max(this.maxLeftLabelWidth, labelWidth);
-        }
-        for (const port of fb.sockets) {
-            const labelWidth = this._calculateLabelWidth(port, false, true, true);
-            this.maxLeftLabelWidth = Math.max(this.maxLeftLabelWidth, labelWidth);
-        }
-
-        this.maxRightLabelWidth = 0;
-        for (const port of fb.eventOutputs) {
-            const labelWidth = this._calculateLabelWidth(port, true, false);
-            this.maxRightLabelWidth = Math.max(this.maxRightLabelWidth, labelWidth);
-        }
-        for (const port of fb.dataOutputs) {
-            const labelWidth = this._calculateLabelWidth(port, false, false);
-            this.maxRightLabelWidth = Math.max(this.maxRightLabelWidth, labelWidth);
-        }
-        for (const port of fb.plugs) {
-            const labelWidth = this._calculateLabelWidth(port, false, false, true);
-            this.maxRightLabelWidth = Math.max(this.maxRightLabelWidth, labelWidth);
-        }
+        this.maxLeftLabelWidth = this._labelWidth(fb.eventInputs, fb.dataInputs, fb.sockets);
+        this.maxRightLabelWidth = this._labelWidth(fb.eventOutputs, fb.dataOutputs, fb.plugs);
 
         // Calculate connector space
         const cw = this.CONNECTOR_WIDTH;
@@ -597,34 +579,24 @@ class SVGRenderer {
         }
     }
 
-    _calculateLabelWidth(port, isEvent, isLeft, isAdapter = false) {
-        const dashWidth = this._measureText(" – ", this.FONT_SIZE, false);
+    // Return [type, comment] to show for every port of a side, empty if hidden.
+    _sideLabels(events, data, adapters) {
+        const types = [...events.map(() => "Event"), ...data.map(p => p.portType), ...adapters.map(p => p.portType.split("::").pop())];
+        return [...events, ...data, ...adapters].map((port, i) => [
+            this.showTypes ? types[i] : "", this.showComments ? port.comment || "" : ""]);
+    }
 
-        let labelWidth = 0;
-        if (this.showComments && port.comment) {
-            labelWidth += this._measureText(port.comment, this.FONT_SIZE, false);
+    // Width of the labels of a side.
+    _labelWidth(...ports) {
+        const labels = this._sideLabels(...ports);
+        const types = labels.map(([type]) => type ? this._measureText(type, this.FONT_SIZE, true) : 0);
+        const comments = labels.map(([, comment]) => comment ? this._measureText(comment) : 0);
+        if (this.classic) {
+            const dash = this._measureText(LABEL_DASH);
+            return Math.max(0, ...types.map((width, i) => width + comments[i] + (width && comments[i] ? dash : 0)));
         }
-        if (this.showTypes) {
-            if (labelWidth > 0) {
-                labelWidth += dashWidth;
-            }
-            if (isEvent) {
-                labelWidth += this._measureText("Event", this.FONT_SIZE, true);
-            } else {
-                // Only adapter ports (sockets/plugs) use the short type name after ::
-                let typeName;
-                if (isAdapter) {
-                    typeName = port.portType.includes("::")
-                        ? port.portType.split("::").pop()
-                        : port.portType;
-                } else {
-                    typeName = port.portType;
-                }
-                labelWidth += this._measureText(typeName, this.FONT_SIZE, true);
-            }
-        }
-
-        return labelWidth;
+        const typeWidth = Math.max(0, ...types), commentWidth = Math.max(0, ...comments);
+        return typeWidth + commentWidth + (typeWidth && commentWidth ? COMMENT_GAP : 0);
     }
 
     _svgHeader() {
@@ -1070,7 +1042,8 @@ class SVGRenderer {
           fill="#000000" text-anchor="end" dominant-baseline="middle">${_xmlEscape(port.name)}</text>`;
     }
 
-    // Render the port lines and the With associations as the 4diac IDE does.
+    // Render the port lines and the With associations as the 4diac IDE does,
+    // in the classic style black, with the lines on top of the boxes.
     // Every event with associations has a column of boxes joined by a vertical line; the first
     // event is closest to the block. The boxes stand on top of the lines of their ports.
     _renderAssociationLines(fb) {
@@ -1078,6 +1051,7 @@ class SVGRenderer {
         const gap = 5;  // between block edge and first box, and from the last box to the end of a line
         const spacing = cw + 4;  // between the columns of two events
         const lines = [], columns = [], boxes = [];
+        const boxStyle = this.classic ? 'fill="#FFFFFF" stroke="#000000" stroke-width="1"' : `rx="3" fill="${this.WITH_BOX_COLOR}"`;
 
         const line = (x1, y1, x2, y2, color, width) => `
     <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
@@ -1092,13 +1066,13 @@ class SVGRenderer {
                 const x = edge + direction * (far - cw / 2);
                 const levels = [eventY[event.name], ...event.associatedVars.map(v => dataY[v]).filter(y => y !== undefined)];
                 if (levels.length > 1) {
-                    columns.push(line(x, Math.min(...levels), x, Math.max(...levels), this.WITH_LINE_COLOR, 1));
+                    columns.push(line(x, Math.min(...levels), x, Math.max(...levels), this.classic ? "#000000" : this.WITH_LINE_COLOR, 1));
                 }
                 for (const y of levels) {
                     reach.set(y, far + gap);
                     boxes.push(`
-    <rect x="${x - cw / 2}" y="${y - ch / 2}" width="${cw}" height="${ch}" rx="3"
-          fill="${this.WITH_BOX_COLOR}"/>`);
+    <rect x="${x - cw / 2}" y="${y - ch / 2}" width="${cw}" height="${ch}"
+          ${boxStyle}/>`);
                 }
             });
             const ports = [
@@ -1110,7 +1084,9 @@ class SVGRenderer {
                 const length = this.portLines === "full" ? far + gap : reach.get(y);
                 if (length === undefined) continue;
                 const end = edge + direction * length;
-                if (color === this.ADAPTER_PORT_COLOR) {  // double line
+                if (this.classic) {
+                    lines.push(line(edge, y, end, y, "#000000", 1));
+                } else if (color === this.ADAPTER_PORT_COLOR) {  // double line
                     lines.push(line(edge, y, end, y, color, 3), line(edge, y, end, y, this.ADAPTER_INNER_COLOR, 1));
                 } else {
                     lines.push(line(edge, y, end, y, color, 2));
@@ -1123,142 +1099,44 @@ class SVGRenderer {
             fb.sockets, this.socketY);
         this.rightmostConnectorX = side(this.blockWidth, 1, fb.eventOutputs, this.eventOutputY,
             fb.dataOutputs, this.dataOutputY, fb.plugs, this.plugY);
-        return ["\n    <!-- Port Lines and With Associations -->", ...lines, ...columns, ...boxes].join("");
+        const layers = this.classic ? [...boxes, ...columns, ...lines] : [...lines, ...columns, ...boxes];
+        return ["\n    <!-- Port Lines and With Associations -->", ...layers].join("");
     }
 
+    // Types and comments have a column each, in the classic style they are joined by a dash.
     _renderExternalLabels(fb) {
-        const parts = [];
-        parts.push("\n    <!-- External Labels -->");
+        const parts = ["\n    <!-- External Labels -->"];
 
-        const leftLabelX = this.leftmostConnectorX - 10;
-        const rightLabelX = this.rightmostConnectorX + 10;
+        const text = (x, y, anchor, content, italic = false) => {
+            const font = italic ? `font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic"` : `font-family="${this.FONT_FAMILY}"`;
+            parts.push(`
+    <text x="${x}" y="${y}" ${font} font-size="${this.FONT_SIZE}"
+          fill="#000000"${anchor} dominant-baseline="middle">${content}</text>`);
+        };
 
-        // Event inputs
-        for (const port of fb.eventInputs) {
-            // Text baseline adjustment for TGL font
-            const y = this.eventInputY[port.name] + 1;
-            if (this.showTypes || (this.showComments && port.comment)) {
-                const labelParts = [];
-                if (this.showComments && port.comment) {
-                    labelParts.push(_xmlEscape(port.comment));
+        const side = (x, direction, ports, rows) => {
+            const anchor = direction < 0 ? ' text-anchor="end"' : "";
+            const labels = this._sideLabels(...ports);
+            const typeWidth = Math.max(0, ...labels.map(([type]) => type ? this._measureText(type, this.FONT_SIZE, true) : 0));
+            const commentX = typeWidth ? x + direction * (typeWidth + COMMENT_GAP) : x;
+            const ys = ports.flatMap((group, i) => group.map(port => rows[i][port.name] + 1));  // +1: baseline of TGL
+            labels.forEach((label, i) => {
+                const [type, comment] = label.map(_xmlEscape);
+                if (this.classic) {
+                    const span = type && `<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${type}</tspan>`;
+                    const content = (direction < 0 ? [comment, span] : [span, comment]).filter(Boolean);
+                    if (content.length) text(x, ys[i], anchor, content.join(LABEL_DASH));
+                    return;
                 }
-                if (this.showTypes) {
-                    if (labelParts.length > 0) labelParts.push(" – ");
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">Event</tspan>`);
-                }
-                const labelText = labelParts.join("");
-                parts.push(`
-    <text x="${leftLabelX}" y="${y}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">${labelText}</text>`);
-            }
-        }
+                if (type) text(x, ys[i], anchor, type, true);
+                if (comment) text(commentX, ys[i], anchor, comment);
+            });
+        };
 
-        // Event outputs
-        for (const port of fb.eventOutputs) {
-            // Text baseline adjustment for TGL font
-            const y = this.eventOutputY[port.name] + 1;
-            if (this.showTypes || (this.showComments && port.comment)) {
-                const labelParts = [];
-                if (this.showTypes) {
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">Event</tspan>`);
-                }
-                if (this.showComments && port.comment) {
-                    if (labelParts.length > 0) labelParts.push(" – ");
-                    labelParts.push(_xmlEscape(port.comment));
-                }
-                const labelText = labelParts.join("");
-                parts.push(`
-    <text x="${rightLabelX}" y="${y}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">${labelText}</text>`);
-            }
-        }
-
-        // Data inputs
-        for (const port of fb.dataInputs) {
-            // Text baseline adjustment for TGL font
-            const y = this.dataInputY[port.name] + 1;
-            if (this.showTypes || (this.showComments && port.comment)) {
-                const labelParts = [];
-                if (this.showComments && port.comment) {
-                    labelParts.push(_xmlEscape(port.comment));
-                }
-                if (this.showTypes) {
-                    if (labelParts.length > 0) labelParts.push(" – ");
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${_xmlEscape(port.portType)}</tspan>`);
-                }
-                const labelText = labelParts.join("");
-                parts.push(`
-    <text x="${leftLabelX}" y="${y}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">${labelText}</text>`);
-            }
-        }
-
-        // Data outputs
-        for (const port of fb.dataOutputs) {
-            // Text baseline adjustment for TGL font
-            const y = this.dataOutputY[port.name] + 1;
-            if (this.showTypes || (this.showComments && port.comment)) {
-                const labelParts = [];
-                if (this.showTypes) {
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${_xmlEscape(port.portType)}</tspan>`);
-                }
-                if (this.showComments && port.comment) {
-                    if (labelParts.length > 0) labelParts.push(" – ");
-                    labelParts.push(_xmlEscape(port.comment));
-                }
-                const labelText = labelParts.join("");
-                parts.push(`
-    <text x="${rightLabelX}" y="${y}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">${labelText}</text>`);
-            }
-        }
-
-        // Sockets
-        for (const port of fb.sockets) {
-            // Text baseline adjustment for TGL font
-            const y = this.socketY[port.name] + 1;
-            if (this.showTypes || (this.showComments && port.comment)) {
-                const labelParts = [];
-                if (this.showComments && port.comment) {
-                    labelParts.push(_xmlEscape(port.comment));
-                }
-                if (this.showTypes) {
-                    if (labelParts.length > 0) labelParts.push(" – ");
-                    const shortType = port.portType.includes("::")
-                        ? port.portType.split("::").pop()
-                        : port.portType;
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${_xmlEscape(shortType)}</tspan>`);
-                }
-                const labelText = labelParts.join("");
-                parts.push(`
-    <text x="${leftLabelX}" y="${y}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" text-anchor="end" dominant-baseline="middle">${labelText}</text>`);
-            }
-        }
-
-        // Plugs
-        for (const port of fb.plugs) {
-            // Text baseline adjustment for TGL font
-            const y = this.plugY[port.name] + 1;
-            if (this.showTypes || (this.showComments && port.comment)) {
-                const labelParts = [];
-                if (this.showTypes) {
-                    const shortType = port.portType.includes("::")
-                        ? port.portType.split("::").pop()
-                        : port.portType;
-                    labelParts.push(`<tspan font-family="${this.FONT_FAMILY_ITALIC}" font-style="italic" dominant-baseline="middle">${_xmlEscape(shortType)}</tspan>`);
-                }
-                if (this.showComments && port.comment) {
-                    if (labelParts.length > 0) labelParts.push(" – ");
-                    labelParts.push(_xmlEscape(port.comment));
-                }
-                const labelText = labelParts.join("");
-                parts.push(`
-    <text x="${rightLabelX}" y="${y}" font-family="${this.FONT_FAMILY}" font-size="${this.FONT_SIZE}"
-          fill="#000000" dominant-baseline="middle">${labelText}</text>`);
-            }
-        }
-
+        side(this.leftmostConnectorX - 10, -1, [fb.eventInputs, fb.dataInputs, fb.sockets],
+            [this.eventInputY, this.dataInputY, this.socketY]);
+        side(this.rightmostConnectorX + 10, 1, [fb.eventOutputs, fb.dataOutputs, fb.plugs],
+            [this.eventOutputY, this.dataOutputY, this.plugY]);
         return parts.join("");
     }
 }
@@ -1281,8 +1159,9 @@ function mirrorAdapter(fb) {
  * @param {boolean} options.showComments - Show port comments (default: true)
  * @param {boolean} options.showTypes - Show port types (default: true)
  * @param {boolean} options.showShadow - Show drop shadow (default: true)
+ * @param {string} options.style - "current" (default): like the 4diac IDE, or "classic": the look of version 1.6.0
  * @param {string} options.portLines - "full" (default): a line for every port, all of a side equally long,
- *   or "short": only for ports with a WITH box, up to their last box
+ *   or "short" (default of the classic style): only for ports with a WITH box, up to their last box
  * @param {string} options.adapterView - Adapter types only: "plug" (declaration, default) or "socket" (mirrored)
  * @returns {string} SVG content
  */
@@ -1339,7 +1218,7 @@ if (typeof module !== 'undefined' && module.exports) {
         if (args.length === 0) {
             console.log('Usage: node iec61499_to_svg.js input.fbt [-o output.svg] [--no-comments] [--no-types] [--no-shadow]');
             console.log('                                  [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font] [--theme light|dark|auto]');
-            console.log('                                  [--adapter-view plug|socket] [--port-lines full|short]');
+            console.log('                                  [--adapter-view plug|socket] [--style current|classic] [--port-lines full|short]');
             console.log('  --font/--font-italic take a CSS font-family stack, e.g. "Menlo, Consolas, monospace"');
             process.exit(1);
         }
@@ -1372,6 +1251,12 @@ if (typeof module !== 'undefined' && module.exports) {
                 options.theme = args[++i];
             } else if (args[i] === '--embed-font') {
                 options.embedFont = true;
+            } else if (args[i] === '--style') {
+                options.style = args[++i];
+                if (!STYLES.includes(options.style)) {
+                    console.error('Error: --style requires a value (current or classic)');
+                    process.exit(2);
+                }
             } else if (args[i] === '--port-lines') {
                 options.portLines = args[++i];
                 if (!PORT_LINES.includes(options.portLines)) {

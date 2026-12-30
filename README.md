@@ -329,6 +329,30 @@ python3 iec61499_network_to_svg.py input.fbt --embed-font
 node iec61499_network_to_svg.js input.fbt --embed-font
 ```
 
+### Drawing style
+
+The drawings follow the look of the 4diac IDE, which changes from time to time.
+`--style classic` keeps the look of version 1.6.0:
+
+| | `current` | `classic` |
+|---|---|---|
+| Blocks | Pale blue, subapps without a type pale beige | White |
+| Type names | Blue-gray | Black |
+| Port lines | One per port in its color, all of a side equally long | Black, only where a WITH box is |
+| WITH boxes | Filled | Outlined |
+| Type and comment | A column each | Joined by a dash |
+
+In networks and systems only the first two rows apply. There the style can also
+stand in the settings file, and `--style` overrides it:
+
+```ini
+[Style]
+name = classic
+```
+
+In code, the single FB converter takes the option `style`, the network and system
+converters read it from their settings (`BlockSizeSettings(style="classic")`).
+
 ### Choosing a different font
 
 All four converters accept a regular and an italic font, plus a size. Italic is
@@ -341,7 +365,8 @@ used for type names and the `Event` label; regular for everything else.
 | `--font-size PX` | Font size. Default 14 (single FB) / 12 (network) |
 | `--embed-font` | Write the bundled TGL fonts into the SVG, see below |
 | `--theme light\|dark\|auto` | Colors, see "Dark theme" below. Default `light` |
-| `--port-lines full\|short` | Lines outside the block (single FB). They have the color of the port. `full` draws one for every port, all of a side equally long, like the 4diac IDE. `short` draws them only for ports with a WITH box, up to their last box. Default `full` |
+| `--style current\|classic` | `current` follows the 4diac IDE and changes with it. `classic` keeps the look of version 1.6.0, see "Drawing style" below. Not for the ECC. Default `current` |
+| `--port-lines full\|short` | Lines outside the block (single FB). `full` draws one for every port, all of a side equally long. `short` draws them only for ports with a WITH box, up to their last box. Default `full`, with `--style classic` `short` |
 | `--adapter-view plug\|socket` | Adapter types only (single FB). `plug` draws the declaration, `socket` the mirrored interface (IEC 61499-1, 5.5.3). Default `plug` |
 
 A `SPEC` is either a **CSS font-family stack**, passed through to the SVG
