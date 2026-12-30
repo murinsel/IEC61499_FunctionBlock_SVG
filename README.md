@@ -64,6 +64,13 @@ Available as both a **Python** script and a **JavaScript** module (browser + Nod
 
 Renders individual function block signatures with ports, labels, and association lines.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/function-block-dark.svg">
+  <img alt="Definition of the function block eIW with events, data, an adapter and comments" src="docs/images/function-block.svg">
+</picture>
+
+<sub>Rendered from [`eIW.fbt`](https://github.com/eclipse-4diac/4diac-ide/blob/73c174a459eb5248cb312738b024cff6f3b8ea3d/data/typelibrary/io-3.0.0/typelib/eIO/eIW.fbt) of the [Eclipse 4diac type library](https://github.com/eclipse-4diac/4diac-ide), licensed under the [EPL 2.0](https://www.eclipse.org/legal/epl-2.0/). Text in this picture is converted to outlines, so it looks the same without the TGL fonts.</sub>
+
 #### Python
 
 ```bash
@@ -334,6 +341,7 @@ used for type names and the `Event` label; regular for everything else.
 | `--font-size PX` | Font size. Default 14 (single FB) / 12 (network) |
 | `--embed-font` | Write the bundled TGL fonts into the SVG, see below |
 | `--theme light\|dark\|auto` | Colors, see "Dark theme" below. Default `light` |
+| `--port-lines full\|short` | Lines outside the block (single FB). They have the color of the port. `full` draws one for every port, all of a side equally long, like the 4diac IDE. `short` draws them only for ports with a WITH box, up to their last box. Default `full` |
 | `--adapter-view plug\|socket` | Adapter types only (single FB). `plug` draws the declaration, `socket` the mirrored interface (IEC 61499-1, 5.5.3). Default `plug` |
 
 A `SPEC` is either a **CSS font-family stack**, passed through to the SVG

@@ -6,7 +6,7 @@ Converts IEC 61499 function block XML definitions (.fbt files) to SVG graphics
 in the style of 4diac IDE.
 """
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 import xml.etree.ElementTree as ET
 import argparse
@@ -393,6 +393,11 @@ class IEC61499Parser:
                 fb.sockets.append(port)
 
 
+# Lines outside the block: every port up to the end of the side (as the 4diac IDE since 2026),
+# or only ports with a WITH box, up to their last box.
+PORT_LINES = ("full", "short")
+
+
 class SVGRenderer:
     """Renders a FunctionBlock as SVG in 4diac style."""
 
@@ -421,7 +426,11 @@ class SVGRenderer:
   </style>'''
 
     # Colors (from 4diac IDE plugin.xml)
+    BLOCK_COLOR = "#F7FCFF"         # Block background (247,252,255)
     BLOCK_STROKE_COLOR = "#A0A0A0"  # Light gray for block outline
+    TYPE_NAME_COLOR = "#3C5A78"     # Type name (60,90,120)
+    WITH_LINE_COLOR = "#9BAA9B"     # With associations (155,170,155)
+    WITH_BOX_COLOR = "#8CA58C"      # With boxes (140,165,140)
     EVENT_PORT_COLOR = "#63B31F"    # Green for event ports (99,179,31)
     BOOL_PORT_COLOR = "#A3B08F"     # Muted green-gray for BOOL (163,176,143)
     ANY_BIT_PORT_COLOR = "#82A3A9"  # Blue-gray for ANY_BIT types (130,163,169)
@@ -430,6 +439,7 @@ class SVGRenderer:
     STRING_PORT_COLOR = "#BD8663"   # Brown for string types (189,134,99)
     DATA_PORT_COLOR = "#3366FF"     # Blue for generic data (51,102,255)
     ADAPTER_PORT_COLOR = "#845DAF"  # Purple for adapter ports (132,93,175)
+    ADAPTER_INNER_COLOR = "#DFD5EA" # Inner line of adapter lines, as in the network converter
 
     # Type name sets for color mapping
     STRING_TYPES = {"STRING", "WSTRING", "ANY_STRING", "ANY_CHARS", "CHAR", "WCHAR"}
@@ -448,7 +458,10 @@ class SVGRenderer:
 
     def __init__(self, show_comments: bool = True, show_types: bool = True, show_shadow: bool = True,
                  font: Optional[str] = None, font_italic: Optional[str] = None,
-                 font_size: Optional[int] = None):
+                 font_size: Optional[int] = None, port_lines: str = "full"):
+        if port_lines not in PORT_LINES:
+            raise ValueError(f"Unknown port_lines {port_lines}")
+        self.port_lines = port_lines
         self.show_comments = show_comments
         self.show_types = show_types
         self.show_shadow = show_shadow
@@ -894,7 +907,7 @@ class SVGRenderer:
         return f'''
     <!-- Block Outline -->
     <path d="{path_d}"
-          fill="#FFFFFF" stroke="{self.BLOCK_STROKE_COLOR}" stroke-width="1.5"
+          fill="{self.BLOCK_COLOR}" stroke="{self.BLOCK_STROKE_COLOR}" stroke-width="1.5"
           stroke-linejoin="round"{filter_attr}/>'''
 
     def _render_event_ports(self, fb: FunctionBlock) -> str:
@@ -1112,7 +1125,7 @@ class SVGRenderer:
     <!-- Block Name -->
     <text x="{text_x}" y="{center_y + 5}"
           font-family="{self.FONT_FAMILY_ITALIC}" font-size="{self.FONT_SIZE}"
-          fill="#000000" font-style="italic">{_xml_escape(fb.name)}</text>
+          fill="{self.TYPE_NAME_COLOR}" font-style="italic">{_xml_escape(fb.name)}</text>
     {version_text}'''
 
     def _render_data_ports(self, fb: FunctionBlock) -> str:
@@ -1417,162 +1430,55 @@ class SVGRenderer:
         return "\n".join(parts)
 
     def _render_association_lines(self, fb: FunctionBlock) -> str:
-        """Render connector squares and vertical lines for With associations.
-        Staggering is per EVENT only - all data associations of one event share the same x position.
-        First event (top) is closest to block, subsequent events are further out.
-        Also draws horizontal lines from block edge to beyond the outermost connector for each port."""
-        parts = []
-        parts.append("\n    <!-- Event-Data Association Connectors and Lines -->")
+        """Render the port lines and the With associations as the 4diac IDE does.
 
-        cw = self.CONNECTOR_WIDTH
-        ch = self.CONNECTOR_HEIGHT
-        gap = 5  # Gap between block edge and first connector
-        line_spacing = cw + 4  # Spacing between staggered events
-        overhang = gap  # Horizontal line extends beyond outermost connector by this amount
+        Every event with associations has a column of boxes joined by a vertical line; the first
+        event is closest to the block. The boxes stand on top of the lines of their ports."""
+        cw, ch = self.CONNECTOR_WIDTH, self.CONNECTOR_HEIGHT
+        gap = 5  # between block edge and first box, and from the last box to the end of a line
+        spacing = cw + 4  # between the columns of two events
+        lines, columns, boxes = [], [], []
 
-        w = self.block_width
+        def line(x1, y1, x2, y2, color, width):
+            return f'''
+    <line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}"
+          stroke="{color}" stroke-width="{width}"/>'''
 
-        # Track outermost connector x position for each port (for horizontal lines)
-        input_event_outermost_x: Dict[str, float] = {}  # event_name -> leftmost x
-        input_data_outermost_x: Dict[str, float] = {}   # var_name -> leftmost x
-        output_event_outermost_x: Dict[str, float] = {} # event_name -> rightmost x
-        output_data_outermost_x: Dict[str, float] = {}  # var_name -> rightmost x
-
-        # INPUT SIDE associations
-        base_x_input = -cw - gap  # First connector square starts here (closest to block)
-
-        # Track outermost x position for label positioning
-        self.leftmost_connector_x = base_x_input  # Default if no associations
-
-        event_index = 0
-        for event in fb.event_inputs:
-            if event.name in self.event_input_y and event.associated_vars:
-                event_y = self.event_input_y[event.name]
-
-                # All data vars for this event share the same x position
-                sq_x = base_x_input - event_index * line_spacing
-                line_x = sq_x + cw / 2  # Center of connector square
-
-                # Track leftmost position for labels
-                self.leftmost_connector_x = min(self.leftmost_connector_x, sq_x)
-
-                # Track outermost connector for this event
-                if event.name not in input_event_outermost_x:
-                    input_event_outermost_x[event.name] = sq_x
+        def side(edge, direction, events, event_y, data, data_y, adapters, adapter_y):
+            """Draw one side and return the outer edge of its last box."""
+            reach = {}  # y of a port -> length of its line in short mode
+            far = gap + cw
+            for index, event in enumerate(e for e in events if e.associated_vars and e.name in event_y):
+                far = gap + cw + index * spacing
+                x = edge + direction * (far - cw / 2)
+                levels = [event_y[event.name]] + [data_y[v] for v in event.associated_vars if v in data_y]
+                if len(levels) > 1:
+                    columns.append(line(x, min(levels), x, max(levels), self.WITH_LINE_COLOR, 1))
+                for y in levels:
+                    reach[y] = far + gap
+                    boxes.append(f'''
+    <rect x="{x - cw / 2}" y="{y - ch / 2}" width="{cw}" height="{ch}" rx="3"
+          fill="{self.WITH_BOX_COLOR}"/>''')
+            ports = [(event_y[p.name], self.EVENT_PORT_COLOR) for p in events]
+            ports += [(data_y[p.name], self._get_port_color(p.port_type)) for p in data]
+            ports += [(adapter_y[p.name], self.ADAPTER_PORT_COLOR) for p in adapters]
+            for y, color in ports:
+                length = far + gap if self.port_lines == "full" else reach.get(y)
+                if length is None:
+                    continue
+                end = edge + direction * length
+                if color == self.ADAPTER_PORT_COLOR:  # double line
+                    lines.append(line(edge, y, end, y, color, 3))
+                    lines.append(line(edge, y, end, y, self.ADAPTER_INNER_COLOR, 1))
                 else:
-                    input_event_outermost_x[event.name] = min(input_event_outermost_x[event.name], sq_x)
+                    lines.append(line(edge, y, end, y, color, 2))
+            return edge + direction * far
 
-                # Event connector square (one per event)
-                parts.append(f'''
-    <rect x="{sq_x}" y="{event_y - ch/2}" width="{cw}" height="{ch}"
-          fill="#FFFFFF" stroke="#000000" stroke-width="1"/>''')
-
-                # Data connector squares and lines for all associated vars
-                for var_name in event.associated_vars:
-                    if var_name in self.data_input_y:
-                        data_y = self.data_input_y[var_name]
-
-                        # Track outermost connector for this data var
-                        if var_name not in input_data_outermost_x:
-                            input_data_outermost_x[var_name] = sq_x
-                        else:
-                            input_data_outermost_x[var_name] = min(input_data_outermost_x[var_name], sq_x)
-
-                        # Data connector square
-                        parts.append(f'''
-    <rect x="{sq_x}" y="{data_y - ch/2}" width="{cw}" height="{ch}"
-          fill="#FFFFFF" stroke="#000000" stroke-width="1"/>''')
-
-                        # Vertical line connecting event to data
-                        parts.append(f'''
-    <line x1="{line_x}" y1="{event_y}" x2="{line_x}" y2="{data_y}"
-          stroke="#000000" stroke-width="1"/>''')
-
-                event_index += 1
-
-        # OUTPUT SIDE associations
-        base_x_output = w + gap  # First connector square starts here (closest to block)
-
-        # Track outermost x position for label positioning
-        self.rightmost_connector_x = base_x_output + cw  # Default if no associations
-
-        event_index = 0
-        for event in fb.event_outputs:
-            if event.name in self.event_output_y and event.associated_vars:
-                event_y = self.event_output_y[event.name]
-
-                # All data vars for this event share the same x position
-                sq_x = base_x_output + event_index * line_spacing
-                line_x = sq_x + cw / 2  # Center of connector square
-
-                # Track rightmost position for labels (right edge of connector)
-                self.rightmost_connector_x = max(self.rightmost_connector_x, sq_x + cw)
-
-                # Track outermost connector for this event (right edge)
-                right_edge = sq_x + cw
-                if event.name not in output_event_outermost_x:
-                    output_event_outermost_x[event.name] = right_edge
-                else:
-                    output_event_outermost_x[event.name] = max(output_event_outermost_x[event.name], right_edge)
-
-                # Event connector square (one per event)
-                parts.append(f'''
-    <rect x="{sq_x}" y="{event_y - ch/2}" width="{cw}" height="{ch}"
-          fill="#FFFFFF" stroke="#000000" stroke-width="1"/>''')
-
-                # Data connector squares and lines for all associated vars
-                for var_name in event.associated_vars:
-                    if var_name in self.data_output_y:
-                        data_y = self.data_output_y[var_name]
-
-                        # Track outermost connector for this data var (right edge)
-                        if var_name not in output_data_outermost_x:
-                            output_data_outermost_x[var_name] = right_edge
-                        else:
-                            output_data_outermost_x[var_name] = max(output_data_outermost_x[var_name], right_edge)
-
-                        # Data connector square
-                        parts.append(f'''
-    <rect x="{sq_x}" y="{data_y - ch/2}" width="{cw}" height="{ch}"
-          fill="#FFFFFF" stroke="#000000" stroke-width="1"/>''')
-
-                        # Vertical line connecting event to data
-                        parts.append(f'''
-    <line x1="{line_x}" y1="{event_y}" x2="{line_x}" y2="{data_y}"
-          stroke="#000000" stroke-width="1"/>''')
-
-                event_index += 1
-
-        # Draw horizontal lines from block edge to beyond outermost connector
-        parts.append("\n    <!-- Horizontal Connection Lines -->")
-
-        # Input side horizontal lines (from block edge x=0 to beyond leftmost connector)
-        for event_name, outermost_x in input_event_outermost_x.items():
-            event_y = self.event_input_y[event_name]
-            parts.append(f'''
-    <line x1="0" y1="{event_y}" x2="{outermost_x - overhang}" y2="{event_y}"
-          stroke="#000000" stroke-width="1"/>''')
-
-        for var_name, outermost_x in input_data_outermost_x.items():
-            data_y = self.data_input_y[var_name]
-            parts.append(f'''
-    <line x1="0" y1="{data_y}" x2="{outermost_x - overhang}" y2="{data_y}"
-          stroke="#000000" stroke-width="1"/>''')
-
-        # Output side horizontal lines (from block edge x=w to beyond rightmost connector)
-        for event_name, outermost_x in output_event_outermost_x.items():
-            event_y = self.event_output_y[event_name]
-            parts.append(f'''
-    <line x1="{w}" y1="{event_y}" x2="{outermost_x + overhang}" y2="{event_y}"
-          stroke="#000000" stroke-width="1"/>''')
-
-        for var_name, outermost_x in output_data_outermost_x.items():
-            data_y = self.data_output_y[var_name]
-            parts.append(f'''
-    <line x1="{w}" y1="{data_y}" x2="{outermost_x + overhang}" y2="{data_y}"
-          stroke="#000000" stroke-width="1"/>''')
-
-        return "\n".join(parts)
+        self.leftmost_connector_x = side(0, -1, fb.event_inputs, self.event_input_y, fb.data_inputs, self.data_input_y,
+                                         fb.sockets, self.socket_y)
+        self.rightmost_connector_x = side(self.block_width, 1, fb.event_outputs, self.event_output_y,
+                                          fb.data_outputs, self.data_output_y, fb.plugs, self.plug_y)
+        return "\n".join(["\n    <!-- Port Lines and With Associations -->", *lines, *columns, *boxes])
 
 
 def mirror_adapter(fb: FunctionBlock) -> FunctionBlock:
@@ -1612,11 +1518,11 @@ def convert_fbt_to_svg(input_path: str, output_path: Optional[str] = None,
                        font_italic: Optional[str] = None,
                        font_size: Optional[int] = None,
                        adapter_view: str = "plug", embed_font: bool = False,
-                       theme: str = "light") -> str:
+                       theme: str = "light", port_lines: str = "full") -> str:
     parser = IEC61499Parser()
     renderer = SVGRenderer(show_comments=show_comments, show_types=show_types,
                            show_shadow=show_shadow, font=font,
-                           font_italic=font_italic, font_size=font_size)
+                           font_italic=font_italic, font_size=font_size, port_lines=port_lines)
 
     fb = parser.parse(input_path)
     if adapter_view == "socket" and fb.fb_type == "Adapter":
@@ -1642,7 +1548,7 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
                   font_italic: Optional[str] = None,
                   font_size: Optional[int] = None,
                   adapter_view: str = "plug", embed_font: bool = False,
-                  theme: str = "light") -> int:
+                  theme: str = "light", port_lines: str = "full") -> int:
     input_path = Path(input_dir)
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
@@ -1670,7 +1576,8 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
                              show_comments=show_comments, show_types=show_types,
                              show_shadow=show_shadow, font=font,
                              font_italic=font_italic, font_size=font_size,
-                             adapter_view=adapter_view, embed_font=embed_font, theme=theme)
+                             adapter_view=adapter_view, embed_font=embed_font, theme=theme,
+                             port_lines=port_lines)
             count += 1
         except Exception as e:
             print(f"Error converting {fbt_file}: {e}", file=sys.stderr)
@@ -1708,6 +1615,9 @@ def main():
     parser.add_argument("--embed-font", action="store_true",
                         help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
                              "so that it looks right without installed fonts")
+    parser.add_argument("--port-lines", choices=PORT_LINES, default="full",
+                        help="full (default): a line for every port, all of a side equally long, "
+                             "like the 4diac IDE. short: only for ports with a WITH box, up to their last box")
     parser.add_argument("--adapter-view", choices=["plug", "socket"], default="plug",
                         help="Adapter types only: plug draws the declaration, socket "
                              "the mirrored interface with inputs and outputs swapped "
@@ -1726,7 +1636,8 @@ def main():
 
     font_opts = dict(font=args.font, font_italic=args.font_italic,
                      font_size=args.font_size, adapter_view=args.adapter_view,
-                     embed_font=args.embed_font, theme=args.theme)
+                     embed_font=args.embed_font, theme=args.theme,
+                     port_lines=args.port_lines)
 
     if args.batch or input_path.is_dir():
         output_dir = args.output or str(input_path) + "_svg"
