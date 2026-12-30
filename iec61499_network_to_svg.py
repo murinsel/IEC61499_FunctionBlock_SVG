@@ -169,6 +169,9 @@ def css_family_for_spec(spec: str, want_italic: bool = False) -> str:
 # Block Size Settings (4diac IDE defaults)
 # ===========================================================================
 
+STYLES = ("current", "classic")
+
+
 @dataclass
 class BlockSizeSettings:
     """4diac IDE Block Size settings that control label truncation and margins."""
@@ -190,6 +193,8 @@ class BlockSizeSettings:
     font: Optional[str] = None
     font_italic: Optional[str] = None
     font_size: Optional[int] = None
+    # Drawing style: "current" follows the 4diac IDE, "classic" is the look of version 1.6.0
+    style: str = "current"
 
     def __post_init__(self):
         if self.type_lib_paths is None:
@@ -240,6 +245,8 @@ def load_block_size_settings(path: str = None) -> BlockSizeSettings:
             settings.font_italic = section["family_italic"].strip()
         if section.get("size", "").strip():
             settings.font_size = int(section["size"].strip())
+    if "Style" in cp:
+        settings.style = cp["Style"].get("name", "").strip() or settings.style
     return settings
 
 
@@ -2153,6 +2160,11 @@ class NetworkSVGRenderer:
         self.show_shadow = show_shadow
         self.show_grid = show_grid
         self.settings = settings or BlockSizeSettings()
+        if self.settings.style not in STYLES:
+            raise ValueError(f"Unknown style {self.settings.style}, expected {' or '.join(STYLES)}")
+        if self.settings.style == "classic":
+            self.BLOCK_COLOR = self.UNTYPED_SUBAPP_COLOR = "#FFFFFF"
+            self.TYPE_NAME_COLOR = "#000000"
 
         # Font overrides shadow the class constants, so every f-string that
         # reads self.FONT_FAMILY / self.FONT_SIZE picks them up unchanged.
@@ -3498,6 +3510,9 @@ def main():
                              "Defaults to --font when only that is given.")
     parser.add_argument("--font-size", type=int, metavar="PX",
                         help="Font size in pixels (default: 12)")
+    parser.add_argument("--style", choices=STYLES,
+                        help="current (default): like the 4diac IDE. classic: the look of version 1.6.0. "
+                             "Overrides [Style] in the settings file")
     parser.add_argument("--theme", choices=["light", "dark", "auto"], default="light",
                         help="light (default), dark, or auto: one SVG that follows the viewer's setting")
     parser.add_argument("--embed-font", action="store_true",
@@ -3522,6 +3537,7 @@ def main():
         settings.font_italic = args.font_italic
     if args.font_size:
         settings.font_size = args.font_size
+    settings.style = args.style or settings.style
 
     # Merge type library paths: INI defaults + CLI --type-lib arguments
     type_lib_paths = list(settings.type_lib_paths or [])

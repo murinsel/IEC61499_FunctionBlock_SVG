@@ -17,6 +17,8 @@ const VERSION = "1.7.0";
 // Block Size Settings (4diac IDE defaults)
 // ===========================================================================
 
+const STYLES = ["current", "classic"];
+
 class BlockSizeSettings {
     constructor(overrides = {}) {
         this.maxValueLabelSize = overrides.maxValueLabelSize ?? overrides.max_value_label_size ?? 25;
@@ -34,6 +36,8 @@ class BlockSizeSettings {
         this.font = overrides.font ?? overrides.family ?? null;
         this.fontItalic = overrides.fontItalic ?? overrides.family_italic ?? null;
         this.fontSize = overrides.fontSize ?? overrides.size ?? null;
+        // Drawing style: "current" follows the 4diac IDE, "classic" is the look of version 1.6.0
+        this.style = overrides.style ?? "current";
     }
 }
 
@@ -72,6 +76,8 @@ function loadBlockSizeSettings(iniText) {
             } else if (key === "family" || key === "family_italic") {
                 settings[key] = valStr;
             }
+        } else if (currentSection === "Style") {
+            if (key === "name" && valStr) settings.style = valStr;
         } else {
             const val = parseInt(valStr, 10);
             if (!isNaN(val)) settings[key] = val;
@@ -1780,6 +1786,10 @@ class NetworkSVGRenderer {
         this.showShadow = options.showShadow !== false;
         this.showGrid = options.showGrid || false;
         this.settings = options.settings || new BlockSizeSettings();
+        if (!STYLES.includes(this.settings.style)) {
+            throw new Error(`Unknown style ${this.settings.style}, expected ${STYLES.join(" or ")}`);
+        }
+        const classic = this.settings.style === "classic";
 
         this.FONT_FAMILY = "'TGL 0-17_std', 'TGL 0-17', 'Times New Roman', Times, serif";
         this.FONT_FAMILY_ITALIC = "'TGL 0-16_std', 'TGL 0-16', 'Times New Roman', Times, serif";
@@ -1834,9 +1844,9 @@ class NetworkSVGRenderer {
             this.FONT_FACE_STYLE = '';
         }
 
-        this.BLOCK_COLOR = "#F7FCFF";  // FBBackgroundColor of the 4diac IDE
-        this.TYPE_NAME_COLOR = "#3C5A78";  // TypeNameColor of the 4diac IDE
-        this.UNTYPED_SUBAPP_COLOR = "#FCFAF5";  // UntypedSubappBackgroundColor of the 4diac IDE
+        this.BLOCK_COLOR = classic ? "#FFFFFF" : "#F7FCFF";  // FBBackgroundColor of the 4diac IDE
+        this.TYPE_NAME_COLOR = classic ? "#000000" : "#3C5A78";  // TypeNameColor of the 4diac IDE
+        this.UNTYPED_SUBAPP_COLOR = classic ? "#FFFFFF" : "#FCFAF5";  // UntypedSubappBackgroundColor of the 4diac IDE
         this.BLOCK_STROKE_COLOR = "#A0A0A0";
         this.EVENT_PORT_COLOR = "#63B31F";
         this.BOOL_PORT_COLOR = "#A3B08F";
@@ -2866,7 +2876,7 @@ if (typeof module !== 'undefined' && module.exports) {
         }
         if (args.length === 0) {
             console.log('Usage: node iec61499_network_to_svg.js input.fbt [-o output.svg] [--type-lib path] [--no-shadow] [--grid]');
-            console.log('                                          [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font] [--theme light|dark|auto]');
+            console.log('                                          [--settings file.ini] [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font] [--theme light|dark|auto] [--style current|classic]');
             console.log('  --font/--font-italic take a CSS font-family stack, e.g. "Menlo, Consolas, monospace"');
             process.exit(1);
         }
@@ -2882,6 +2892,7 @@ if (typeof module !== 'undefined' && module.exports) {
             else if (args[i] === '--type-lib' && args[i + 1]) typeLibPaths.push(args[++i]);
             else if (args[i] === '--no-shadow') options.showShadow = false;
             else if (args[i] === '--theme') options.theme = args[++i];
+            else if (args[i] === '--style') options.style = args[++i] || '';
             else if (args[i] === '--embed-font') options.embedFont = true;
             else if (args[i] === '--grid') options.showGrid = true;
             else if (args[i] === '--settings' && args[i + 1]) settingsPath = args[++i];
@@ -2904,6 +2915,7 @@ if (typeof module !== 'undefined' && module.exports) {
         if (options.font) settings.font = options.font;
         if (options.fontItalic) settings.fontItalic = options.fontItalic;
         if (options.fontSize) settings.fontSize = options.fontSize;
+        if (options.style !== undefined) settings.style = options.style;
         const iniTypeLibPaths = settings.typeLibPaths || [];
         for (const p of typeLibPaths) {
             if (!iniTypeLibPaths.includes(p)) iniTypeLibPaths.push(p);

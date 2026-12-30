@@ -86,7 +86,8 @@
                 <label><input type="checkbox" id="showComments" checked> Show Comments</label>
                 <label><input type="checkbox" id="showTypes" checked> Show Types</label>
                 <label><input type="checkbox" id="showShadow" checked> Show Shadow</label>
-                <label>Port lines <select id="portLines" onchange="convertToSvg()"><option>full</option><option>short</option></select></label>
+                <label>Style <select id="style" onchange="convertToSvg()"><option>current</option><option>classic</option></select></label>
+                <label>Port lines <select id="portLines" onchange="convertToSvg()"><option value="">by style</option><option>full</option><option>short</option></select></label>
                 <label>Theme <select id="theme" onchange="convertToSvg()"><option>light</option><option>dark</option><option>auto</option></select></label>
             </div>
 
@@ -160,6 +161,7 @@
                     showComments: document.getElementById('showComments').checked,
                     showTypes: document.getElementById('showTypes').checked,
                     showShadow: document.getElementById('showShadow').checked,
+                    style: document.getElementById('style').value,
                     portLines: document.getElementById('portLines').value
                 };
 

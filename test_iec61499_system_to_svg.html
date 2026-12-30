@@ -139,6 +139,7 @@
 
             <div class="options">
                 <label><input type="checkbox" id="showShadow" checked> Show Shadow</label>
+                <label>Style <select id="style" onchange="convertToSvg()"><option value="">by settings</option><option>current</option><option>classic</option></select></label>
                 <label>Theme <select id="theme" onchange="convertToSvg()"><option>light</option><option>dark</option><option>auto</option></select></label>
                 <label><input type="checkbox" id="showGrid"> Show Grid</label>
             </div>
@@ -258,12 +259,13 @@
             }
 
             try {
+                const style = document.getElementById('style').value;
                 const options = {
                     showShadow: document.getElementById('showShadow').checked,
                     showGrid: document.getElementById('showGrid').checked,
                     typeLibXmls: typeLibXmls,
                     systemTypeXmls: systemTypeXmls,
-                    settingsIni: settingsIniText
+                    settingsIni: (settingsIniText || '') + (style ? `\n[Style]\nname = ${style}\n` : '')
                 };
 
                 views = convertSystemToSvgs(xmlInput, options);

@@ -16,6 +16,8 @@ from iec61499_theme import DARK, PAGE, apply_theme
 
 VIEWS = {
     "single": ("iec61499_to_svg", "ExampleFB.fbt", []),
+    "single-classic": ("iec61499_to_svg", "ExampleFB.fbt", ["--style", "classic"]),
+    "network-classic": ("iec61499_network_to_svg", "E_N_TABLE.fbt", ["--type-lib", LIB, "--style", "classic"]),
     "network": ("iec61499_network_to_svg", "E_N_TABLE.fbt", ["--type-lib", LIB]),
     "app": ("iec61499_system_to_svg", "Demo.sys", ["--type-lib", LIB, "--view", "app", "--name", "Main"]),
     "sysconf": ("iec61499_system_to_svg", "Demo.sys", ["--type-lib", LIB, "--view", "sysconf"]),
