@@ -393,6 +393,11 @@ class IEC61499Parser:
                 fb.sockets.append(port)
 
 
+# Lines outside the block: every port up to the end of the side (as the 4diac IDE since 2026),
+# or only ports with a WITH box, up to their last box.
+PORT_LINES = ("full", "short")
+
+
 class SVGRenderer:
     """Renders a FunctionBlock as SVG in 4diac style."""
 
@@ -421,6 +426,7 @@ class SVGRenderer:
   </style>'''
 
     # Colors (from 4diac IDE plugin.xml)
+    BLOCK_COLOR = "#F7FCFF"         # Block background (247,252,255)
     BLOCK_STROKE_COLOR = "#A0A0A0"  # Light gray for block outline
     EVENT_PORT_COLOR = "#63B31F"    # Green for event ports (99,179,31)
     BOOL_PORT_COLOR = "#A3B08F"     # Muted green-gray for BOOL (163,176,143)
@@ -448,7 +454,10 @@ class SVGRenderer:
 
     def __init__(self, show_comments: bool = True, show_types: bool = True, show_shadow: bool = True,
                  font: Optional[str] = None, font_italic: Optional[str] = None,
-                 font_size: Optional[int] = None):
+                 font_size: Optional[int] = None, port_lines: str = "full"):
+        if port_lines not in PORT_LINES:
+            raise ValueError(f"Unknown port_lines {port_lines}")
+        self.port_lines = port_lines
         self.show_comments = show_comments
         self.show_types = show_types
         self.show_shadow = show_shadow
@@ -894,7 +903,7 @@ class SVGRenderer:
         return f'''
     <!-- Block Outline -->
     <path d="{path_d}"
-          fill="#FFFFFF" stroke="{self.BLOCK_STROKE_COLOR}" stroke-width="1.5"
+          fill="{self.BLOCK_COLOR}" stroke="{self.BLOCK_STROKE_COLOR}" stroke-width="1.5"
           stroke-linejoin="round"{filter_attr}/>'''
 
     def _render_event_ports(self, fb: FunctionBlock) -> str:
@@ -1546,6 +1555,16 @@ class SVGRenderer:
         # Draw horizontal lines from block edge to beyond outermost connector
         parts.append("\n    <!-- Horizontal Connection Lines -->")
 
+        if self.port_lines == "full":
+            left, right = self.leftmost_connector_x - overhang, self.rightmost_connector_x + overhang
+            for start, end, sections in ((0, left, (self.event_input_y, self.data_input_y, self.socket_y)),
+                                         (w, right, (self.event_output_y, self.data_output_y, self.plug_y))):
+                for y in (y for section in sections for y in section.values()):
+                    parts.append(f'''
+    <line x1="{start}" y1="{y}" x2="{end}" y2="{y}"
+          stroke="#000000" stroke-width="1"/>''')
+            return "\n".join(parts)
+
         # Input side horizontal lines (from block edge x=0 to beyond leftmost connector)
         for event_name, outermost_x in input_event_outermost_x.items():
             event_y = self.event_input_y[event_name]
@@ -1612,11 +1631,11 @@ def convert_fbt_to_svg(input_path: str, output_path: Optional[str] = None,
                        font_italic: Optional[str] = None,
                        font_size: Optional[int] = None,
                        adapter_view: str = "plug", embed_font: bool = False,
-                       theme: str = "light") -> str:
+                       theme: str = "light", port_lines: str = "full") -> str:
     parser = IEC61499Parser()
     renderer = SVGRenderer(show_comments=show_comments, show_types=show_types,
                            show_shadow=show_shadow, font=font,
-                           font_italic=font_italic, font_size=font_size)
+                           font_italic=font_italic, font_size=font_size, port_lines=port_lines)
 
     fb = parser.parse(input_path)
     if adapter_view == "socket" and fb.fb_type == "Adapter":
@@ -1642,7 +1661,7 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
                   font_italic: Optional[str] = None,
                   font_size: Optional[int] = None,
                   adapter_view: str = "plug", embed_font: bool = False,
-                  theme: str = "light") -> int:
+                  theme: str = "light", port_lines: str = "full") -> int:
     input_path = Path(input_dir)
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
@@ -1670,7 +1689,8 @@ def convert_batch(input_dir: str, output_dir: str, recursive: bool = True,
                              show_comments=show_comments, show_types=show_types,
                              show_shadow=show_shadow, font=font,
                              font_italic=font_italic, font_size=font_size,
-                             adapter_view=adapter_view, embed_font=embed_font, theme=theme)
+                             adapter_view=adapter_view, embed_font=embed_font, theme=theme,
+                             port_lines=port_lines)
             count += 1
         except Exception as e:
             print(f"Error converting {fbt_file}: {e}", file=sys.stderr)
@@ -1708,6 +1728,9 @@ def main():
     parser.add_argument("--embed-font", action="store_true",
                         help="Write the bundled TGL fonts into the SVG (about 100 KB each), "
                              "so that it looks right without installed fonts")
+    parser.add_argument("--port-lines", choices=PORT_LINES, default="full",
+                        help="full (default): a line for every port, all of a side equally long, "
+                             "like the 4diac IDE. short: only for ports with a WITH box, up to their last box")
     parser.add_argument("--adapter-view", choices=["plug", "socket"], default="plug",
                         help="Adapter types only: plug draws the declaration, socket "
                              "the mirrored interface with inputs and outputs swapped "
@@ -1726,7 +1749,8 @@ def main():
 
     font_opts = dict(font=args.font, font_italic=args.font_italic,
                      font_size=args.font_size, adapter_view=args.adapter_view,
-                     embed_font=args.embed_font, theme=args.theme)
+                     embed_font=args.embed_font, theme=args.theme,
+                     port_lines=args.port_lines)
 
     if args.batch or input_path.is_dir():
         output_dir = args.output or str(input_path) + "_svg"

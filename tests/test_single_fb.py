@@ -1,10 +1,12 @@
 """Single FB converter: escaping, functions and the socket view of adapters."""
+import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from common import JsConverter, SVG, texts
+from common import JS_AVAILABLE, JsConverter, ROOT, SVG, texts
 
 import iec61499_to_svg as single
 
@@ -27,12 +29,44 @@ ADAPTER = """<AdapterType Name="AX"><InterfaceList>
 <OutputVars><VarDeclaration Name="DO1" Type="INT"/></OutputVars></InterfaceList></AdapterType>"""
 
 
+PORTS = """<FBType Name="LINES"><InterfaceList>
+<EventInputs><Event Name="A"><With Var="X"/></Event><Event Name="B"><With Var="X"/><With Var="Y"/></Event><Event Name="C"/></EventInputs>
+<EventOutputs><Event Name="D"/></EventOutputs>
+<InputVars><VarDeclaration Name="X" Type="INT"/><VarDeclaration Name="Y" Type="INT"/><VarDeclaration Name="Z" Type="INT"/></InputVars>
+<OutputVars><VarDeclaration Name="O" Type="INT"/></OutputVars>
+<Sockets><AdapterDeclaration Name="S" Type="AX"/></Sockets><Plugs><AdapterDeclaration Name="P" Type="AX"/></Plugs>
+</InterfaceList><BasicFB/></FBType>"""
+
+
+def port_lines(svg: str) -> tuple:
+    """Lengths of the horizontal lines left and right of the block, from top to bottom."""
+    lines = [[float(e.get(k)) for k in ("y1", "y2", "x1", "x2")] for e in ET.fromstring(svg).iter(SVG + "line")]
+    level = sorted((y1, x1, x2) for y1, y2, x1, x2 in lines if y1 == y2)
+    return [x1 - x2 for _, x1, x2 in level if x2 < x1], [x2 - x1 for _, x1, x2 in level if x2 > x1]
+
+
 def right_side(svg: str) -> set:
     return {e.text for e in ET.fromstring(svg).iter(SVG + "text")
             if e.get("text-anchor") == "end" and e.text in ("EI1", "EO1", "DI1", "DO1")}
 
 
 class SingleChecks:
+    def test_lines_of_a_side_are_equally_long(self):
+        self.assertEqual(port_lines(self.single(PORTS)), ([34] * 7, [20] * 3))
+
+    def test_short_lines_end_behind_the_last_box(self):
+        self.assertEqual(port_lines(self.single(PORTS, lines="short")), ([20, 34, 34, 34], []))
+
+    def test_lines_do_not_change_the_size(self):
+        full, short = (ET.fromstring(self.single(PORTS, lines=lines)) for lines in ("full", "short"))
+        self.assertEqual(full.get("viewBox"), short.get("viewBox"))
+
+    def test_line_for_an_unnamed_return_value(self):
+        self.assertEqual([len(side) for side in port_lines(self.single(FUNCTION))], [2, 2])
+
+    def test_block_color_of_the_ide(self):
+        self.assertIn('fill="#F7FCFF"', self.single(PORTS))
+
     def test_free_text_is_escaped(self):
         shown = " ".join(texts(self.single(ESCAPES)))
         for text in ("A&B", "if CV <= 0", "a & b", "x < y", '"q" > 1'):
@@ -52,16 +86,39 @@ class SingleChecks:
 
 
 class PythonSingle(SingleChecks, unittest.TestCase):
-    def single(self, xml: str, view: str = "plug") -> str:
+    def single(self, xml: str, view: str = "plug", lines: str = "full") -> str:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "input.fbt"
             path.write_text(xml, encoding="utf-8")
-            return single.convert_fbt_to_svg(str(path), adapter_view=view)
+            return single.convert_fbt_to_svg(str(path), adapter_view=view, port_lines=lines)
 
 
 class JsSingle(SingleChecks, JsConverter, unittest.TestCase):
-    def single(self, xml: str, view: str = "plug") -> str:
-        return self._run("single", xml, adapterView=view)
+    def single(self, xml: str, view: str = "plug", lines: str = "full") -> str:
+        return self._run("single", xml, adapterView=view, portLines=lines)
+
+
+class PortLinesOption(unittest.TestCase):
+    commands = [[sys.executable, "iec61499_to_svg.py"]] + ([["node", "iec61499_to_svg.js"]] if JS_AVAILABLE else [])
+
+    def test_option(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "in.fbt", Path(folder) / "out.svg"
+            source.write_text(PORTS, encoding="utf-8")
+            for command in self.commands:
+                for option, count in (([], 10), (["--port-lines", "full"], 10), (["--port-lines", "short"], 4)):
+                    subprocess.run([*command, str(source), "-o", str(target), *option], check=True, capture_output=True, cwd=ROOT)
+                    self.assertEqual(sum(map(len, port_lines(target.read_text(encoding="utf-8")))), count, (command, option))
+                for wrong in (["--port-lines", "long"], ["--port-lines"]):
+                    done = subprocess.run([*command, str(source), "-o", str(target), *wrong], capture_output=True, text=True, cwd=ROOT)
+                    self.assertEqual(done.returncode, 2, (command, wrong))
+                    self.assertIn("--port-lines", done.stderr)
+
+    def test_batch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "in.fbt").write_text(PORTS, encoding="utf-8")
+            single.convert_batch(folder, folder, port_lines="short")
+            self.assertEqual(len(port_lines((Path(folder) / "in.svg").read_text(encoding="utf-8"))[0]), 4)
 
 
 if __name__ == "__main__":

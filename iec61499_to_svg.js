@@ -266,12 +266,18 @@ class IEC61499Parser {
     }
 }
 
+// Lines outside the block: every port up to the end of the side (as the 4diac IDE since 2026),
+// or only ports with a WITH box, up to their last box.
+const PORT_LINES = ["full", "short"];
+
 // SVG Renderer
 class SVGRenderer {
     constructor(options = {}) {
         this.showComments = options.showComments !== false;
         this.showTypes = options.showTypes !== false;
         this.showShadow = options.showShadow !== false;
+        this.portLines = options.portLines || "full";
+        if (!PORT_LINES.includes(this.portLines)) throw new Error(`Unknown portLines ${this.portLines}`);
 
         // Constants
         this.FONT_FAMILY = "TGL, 'Times New Roman', Times, serif";
@@ -325,6 +331,7 @@ class SVGRenderer {
         this._measureCanvas = null;
         this._measureContext = null;
         // Colors (from 4diac IDE plugin.xml)
+        this.BLOCK_COLOR = "#F7FCFF";  // Block background (247,252,255)
         this.BLOCK_STROKE_COLOR = "#A0A0A0";
         this.EVENT_PORT_COLOR = "#63B31F";    // (99,179,31)
         this.BOOL_PORT_COLOR = "#A3B08F";     // (163,176,143)
@@ -692,7 +699,7 @@ class SVGRenderer {
         return `
     <!-- Block Outline -->
     <path d="${pathD}"
-          fill="#FFFFFF" stroke="${this.BLOCK_STROKE_COLOR}" stroke-width="1.5"
+          fill="${this.BLOCK_COLOR}" stroke="${this.BLOCK_STROKE_COLOR}" stroke-width="1.5"
           stroke-linejoin="round"${filterAttr}/>`;
     }
 
@@ -1173,6 +1180,19 @@ class SVGRenderer {
         // Horizontal lines
         parts.push("\n    <!-- Horizontal Connection Lines -->");
 
+        if (this.portLines === "full") {
+            const left = this.leftmostConnectorX - overhang, right = this.rightmostConnectorX + overhang;
+            for (const [start, end, sections] of [[0, left, [this.eventInputY, this.dataInputY, this.socketY]],
+                                                  [w, right, [this.eventOutputY, this.dataOutputY, this.plugY]]]) {
+                for (const y of sections.flatMap(section => Object.values(section))) {
+                    parts.push(`
+    <line x1="${start}" y1="${y}" x2="${end}" y2="${y}"
+          stroke="#000000" stroke-width="1"/>`);
+                }
+            }
+            return parts.join("");
+        }
+
         for (const [eventName, outermostX] of Object.entries(inputEventOutermostX)) {
             const eventY = this.eventInputY[eventName];
             parts.push(`
@@ -1359,6 +1379,8 @@ function mirrorAdapter(fb) {
  * @param {boolean} options.showComments - Show port comments (default: true)
  * @param {boolean} options.showTypes - Show port types (default: true)
  * @param {boolean} options.showShadow - Show drop shadow (default: true)
+ * @param {string} options.portLines - "full" (default): a line for every port, all of a side equally long,
+ *   or "short": only for ports with a WITH box, up to their last box
  * @param {string} options.adapterView - Adapter types only: "plug" (declaration, default) or "socket" (mirrored)
  * @returns {string} SVG content
  */
@@ -1415,7 +1437,7 @@ if (typeof module !== 'undefined' && module.exports) {
         if (args.length === 0) {
             console.log('Usage: node iec61499_to_svg.js input.fbt [-o output.svg] [--no-comments] [--no-types] [--no-shadow]');
             console.log('                                  [--font FAMILY] [--font-italic FAMILY] [--font-size PX] [--embed-font] [--theme light|dark|auto]');
-            console.log('                                  [--adapter-view plug|socket]');
+            console.log('                                  [--adapter-view plug|socket] [--port-lines full|short]');
             console.log('  --font/--font-italic take a CSS font-family stack, e.g. "Menlo, Consolas, monospace"');
             process.exit(1);
         }
@@ -1448,6 +1470,12 @@ if (typeof module !== 'undefined' && module.exports) {
                 options.theme = args[++i];
             } else if (args[i] === '--embed-font') {
                 options.embedFont = true;
+            } else if (args[i] === '--port-lines') {
+                options.portLines = args[++i];
+                if (!PORT_LINES.includes(options.portLines)) {
+                    console.error('Error: --port-lines requires a value (full or short)');
+                    process.exit(2);
+                }
             } else if (args[i] === '--adapter-view') {
                 // Validate like Python's argparse choices: a typo must not silently
                 // fall back to the plug view and render the wrong port directions.

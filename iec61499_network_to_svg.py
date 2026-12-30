@@ -2121,6 +2121,8 @@ class NetworkSVGRenderer:
   </style>'''
 
     # Colors (from 4diac IDE)
+    BLOCK_COLOR = "#F7FCFF"  # FBBackgroundColor of the 4diac IDE
+    UNTYPED_SUBAPP_COLOR = "#FCFAF5"  # UntypedSubappBackgroundColor of the 4diac IDE
     BLOCK_STROKE_COLOR = "#A0A0A0"
     EVENT_PORT_COLOR = "#63B31F"
     BOOL_PORT_COLOR = "#A3B08F"
@@ -2745,9 +2747,10 @@ class NetworkSVGRenderer:
             Z"""
 
         filter_attr = ' filter="url(#dropShadow)"' if self.show_shadow else ''
+        color = self.UNTYPED_SUBAPP_COLOR if inst.is_subapp and not inst.type_name else self.BLOCK_COLOR
 
         return f'''      <path d="{path_d}"
-            fill="#FFFFFF" stroke="{self.BLOCK_STROKE_COLOR}" stroke-width="1.5"
+            fill="{color}" stroke="{self.BLOCK_STROKE_COLOR}" stroke-width="1.5"
             stroke-linejoin="round"{filter_attr}/>'''
 
     def _icon_letter_width(self, letter: str, size: int) -> float:

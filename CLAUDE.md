@@ -92,6 +92,8 @@ the same name) and stays empty if it is not found. Always split endpoints with `
 
 ## Key Constants
 
+Block background as in the 4diac IDE: `#F7FCFF` (dark `#262E38`), subapps without a type `#FCFAF5` (dark `#2B251E`).
+
 Port colors match 4diac IDE: Event `#63B31F`, BOOL `#A3B08F`, Integer `#18519E`, Real `#DBB418`, String `#BD8663`, Bit `#82A3A9`, Adapter `#845DAF`, Other `#3366FF`.
 
 Font stack (default): `TGL, 'Times New Roman', Times, serif` with `@font-face` declarations for TGL 0-17 (regular) and TGL 0-16 (italic). Fonts in `tgl/` directory. Overridable per run via `--font` / `--font-italic` / `--font-size`, or a `[Font]` section in `block_size_settings.ini` (network converters). Overriding both fonts drops the TGL `@font-face` block, which would otherwise misdirect the renderer.

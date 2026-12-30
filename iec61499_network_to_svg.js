@@ -1834,6 +1834,8 @@ class NetworkSVGRenderer {
             this.FONT_FACE_STYLE = '';
         }
 
+        this.BLOCK_COLOR = "#F7FCFF";  // FBBackgroundColor of the 4diac IDE
+        this.UNTYPED_SUBAPP_COLOR = "#FCFAF5";  // UntypedSubappBackgroundColor of the 4diac IDE
         this.BLOCK_STROKE_COLOR = "#A0A0A0";
         this.EVENT_PORT_COLOR = "#63B31F";
         this.BOOL_PORT_COLOR = "#A3B08F";
@@ -2315,8 +2317,9 @@ class NetworkSVGRenderer {
 
         const filterAttr = this.showShadow ? ' filter="url(#dropShadow)"' : '';
 
+        const color = inst.isSubapp && !inst.typeName ? this.UNTYPED_SUBAPP_COLOR : this.BLOCK_COLOR;
         return `      <path d="${pathD}"
-            fill="#FFFFFF" stroke="${this.BLOCK_STROKE_COLOR}" stroke-width="1.5"
+            fill="${color}" stroke="${this.BLOCK_STROKE_COLOR}" stroke-width="1.5"
             stroke-linejoin="round"${filterAttr}/>`;
     }
 
